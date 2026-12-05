@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  CASHFREE_API_VERSION,
+  parseCashfreeWebhookPayload,
+  verifyCashfreeWebhookSignature
+} from '../supabase/functions/_shared/cashfree.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+test('Cashfree webhook signature verification accepts valid HMAC-SHA256 and blocks tampering/replay', async () => {
+  const secret = 'cf_test_secret_key_12345';
+  const nowMs = 1764750000000;
+  const timestamp = String(nowMs);
+  const rawBody = JSON.stringify({
+    type: 'PAYMENT_SUCCESS_WEBHOOK',
+    data: {
+      order: { order_id: 'cf_123', order_amount: 50.0, order_currency: 'INR' },
+      payment: { cf_payment_id: '999', payment_status: 'SUCCESS', payment_amount: 50.0, payment_currency: 'INR' }
+    }
+  });
+
+  const validSig = crypto
+    .createHmac('sha256', secret)
+    .update(timestamp + rawBody)
+    .digest('base64');
+
+  const okRes = await verifyCashfreeWebhookSignature({
+    timestamp,
+    rawBody,
+    signature: validSig,
+    secret,
+    nowMs
+  });
+  assert.equal(okRes.ok, true);
+
+  // Tampered body must fail
+  const tamperedRes = await verifyCashfreeWebhookSignature({
+    timestamp,
+    rawBody: rawBody.replace('"order_amount":50', '"order_amount":1'),
+    signature: validSig,
+    secret,
+    nowMs
+  });
+  assert.equal(tamperedRes.ok, false);
+  assert.equal(tamperedRes.reason, 'SIGNATURE_MISMATCH');
+
+  // Replayed old timestamp (> 5 minutes) must fail
+  const replayRes = await verifyCashfreeWebhookSignature({
+    timestamp,
+    rawBody,
+    signature: validSig,
+    secret,
+    nowMs: nowMs + 10 * 60 * 1000
+  });
+  assert.equal(replayRes.ok, false);
+  assert.equal(replayRes.reason, 'TIMESTAMP_OUT_OF_WINDOW');
+});
+
+test('Cashfree 2025-01-01 webhook payload parser handles payment success, failure, and refund events', () => {
+  assert.equal(CASHFREE_API_VERSION, '2025-01-01');
+
+  const success = parseCashfreeWebhookPayload({
+    type: 'PAYMENT_SUCCESS_WEBHOOK',
+    data: {
+      order: { order_id: 'cf_ord_1', order_amount: 45.5, order_currency: 'INR' },
+      payment: { cf_payment_id: '1453', payment_status: 'SUCCESS', payment_amount: 45.5, payment_currency: 'INR' }
+    }
+  });
+  assert.equal(success.ok, true);
+  assert.equal(success.outcome, 'SUCCESS');
+  assert.equal(success.amountPaise, 4550);
+  assert.equal(success.currency, 'INR');
+
+  const failed = parseCashfreeWebhookPayload({
+    type: 'PAYMENT_FAILED_WEBHOOK',
+    data: {
+      order: { order_id: 'cf_ord_2', order_amount: 20, order_currency: 'INR' },
+      payment: { cf_payment_id: '1454', payment_status: 'FAILED', payment_amount: 20, payment_currency: 'INR' }
+    }
+  });
+  assert.equal(failed.ok, true);
+  assert.equal(failed.outcome, 'FAILED');
+
+  const refund = parseCashfreeWebhookPayload({
+    type: 'REFUND_STATUS_WEBHOOK',
+    data: {
+      refund: { refund_id: 'refund_abc', cf_refund_id: 987, refund_status: 'SUCCESS' }
+    }
+  });
+  assert.equal(refund.ok, true);
+  assert.equal(refund.kind, 'REFUND');
+  assert.equal(refund.refundStatus, 'SUCCESS');
+});
+
+test('0006 & 0007 migrations enforce DB price calculation, atomic inventory reservation, state machine, delayed payment refunds, and no QR logic', () => {
+  const enumSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612030006_order_status_enum.sql'),
+    'utf8'
+  );
+  const ordersSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612030007_orders_and_payments.sql'),
+    'utf8'
+  );
+
+  assert.match(enumSql, /ADD VALUE IF NOT EXISTS 'ACCEPTED'/);
+
+  // Server-side price calculation & deadlock-free locking
+  assert.match(ordersSql, /v_item\.price_paise \* v_req\.quantity/);
+  assert.match(ordersSql, /ORDER BY \(elem ->> 'food_item_id'\)::uuid ASC/);
+  assert.match(ordersSql, /INTERVAL '15 minutes'/);
+
+  // Delayed payment success flags REFUND_ELIGIBLE instead of resurrecting cancelled order
+  assert.match(ordersSql, /Delayed payment received after order cancellation\/expiry/);
+  assert.match(ordersSql, /REFUND_ELIGIBLE/);
+
+  // Amount & currency verification
+  assert.match(ordersSql, /PAYMENT_AMOUNT_MISMATCH/);
+
+  // Module 6 boundary: no qr_tokens writes or QR issuance in 0007
+  assert.doesNotMatch(ordersSql, /qr_tokens/i);
+  assert.doesNotMatch(ordersSql, /pickup_records/i);
+
+  // Safe search_path on all functions in 0007
+  const fnCount = (ordersSql.match(/CREATE OR REPLACE FUNCTION/g) || []).length;
+  const searchPathCount = (ordersSql.match(/SET search_path = public, pg_temp/g) || []).length;
+  assert.equal(searchPathCount, fnCount);
+
+  // Refund idempotency claim check in Edge Function
+  const refundFn = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/cashfree-refund/index.ts'),
+    'utf8'
+  );
+  assert.match(refundFn, /\.in\('status', \['PENDING_INITIATION', 'FAILED'\]\)/);
+  assert.match(refundFn, /'x-idempotency-key': refundRow\.refund_idempotency_key/);
+});

@@ -1,0 +1,79 @@
+{
+  "status": {
+    "PENDING_PAYMENT": "भुगतान लंबित",
+    "NEW": "नया ऑर्डर",
+    "ACCEPTED": "ऑर्डर स्वीकार किया गया",
+    "PREPARING": "तैयार किया जा रहा है",
+    "READY_FOR_PICKUP": "लेने के लिए तैयार",
+    "COMPLETED": "पूरा हुआ",
+    "REJECTED": "अस्वीकृत",
+    "CANCELLED": "रद्द किया गया"
+  },
+  "paymentStatus": {
+    "UNPAID": "भुगतान नहीं हुआ",
+    "INITIATED": "भुगतान शुरू हुआ",
+    "PENDING": "भुगतान लंबित",
+    "PAID": "भुगतान सफल",
+    "FAILED": "भुगतान विफल",
+    "REFUND_ELIGIBLE": "रिफंड के लिए पात्र",
+    "REFUND_PENDING": "रिफंड लंबित",
+    "REFUNDED": "रिफंड हो गया"
+  },
+  "cart": {
+    "addToCart": "कार्ट में जोड़ें",
+    "addedNotice": "कार्ट में जोड़ा गया",
+    "differentShopConfirm": "आपके कार्ट में दूसरे काउंटर के आइटम हैं। क्या पुराना कार्ट साफ करके यह आइटम जोड़ें?",
+    "subtotal": "उप-योग",
+    "serviceCharge": "सेवा शुल्क",
+    "totalPayable": "कुल देय राशि",
+    "instructionsLabel": "विशेष निर्देश (वैकल्पिक)",
+    "instructionsPlaceholder": "कम तीखा, बिना प्याज़ आदि",
+    "checkoutBtn": "भुगतान के लिए आगे बढ़ें (Cashfree)",
+    "initiating": "सुरक्षित चेकआउट शुरू हो रहा है...",
+    "clearCart": "कार्ट खाली करें",
+    "remove": "हटाएं"
+  },
+  "student": {
+    "verifyingPayment": "Cashfree से भुगतान सत्यापित किया जा रहा है...",
+    "paymentVerifiedNotice": "सर्वर द्वारा भुगतान सत्यापित किया गया।",
+    "cancelOrderBtn": "ऑर्डर रद्द करें",
+    "confirmCancel": "क्या यह ऑर्डर रद्द करें? यदि भुगतान हो चुका है, तो यह रिफंड के लिए पात्र होगा।",
+    "verifyPaymentBtn": "भुगतान स्थिति जांचें",
+    "itemsLabel": "आइटम",
+    "orderNumber": "ऑर्डर",
+    "placedAt": "समय",
+    "rejectionReason": "कारण",
+    "readyPickupNote": "आपका ऑर्डर काउंटर से लेने के लिए तैयार है। QR पिकअप कोड मॉड्यूल 6 में सक्रिय होंगे।",
+    "timeline": "ऑर्डर इतिहास"
+  },
+  "shopkeeper": {
+    "acceptedTab": "स्वीकृत",
+    "historyTab": "ऑर्डर इतिहास",
+    "acceptBtn": "ऑर्डर स्वीकार करें",
+    "rejectBtn": "ऑर्डर अस्वीकार करें",
+    "markPreparingBtn": "तैयारी शुरू करें",
+    "markReadyBtn": "तैयार चिह्नित करें",
+    "initiateRefundBtn": "Cashfree रिफंड शुरू करें",
+    "rejectPrompt": "अस्वीकार करने का कारण लिखें (जैसे: आइटम समाप्त / काउंटर बंद):",
+    "rejectConfirm": "क्या आप वाकई यह ऑर्डर अस्वीकार करना चाहते हैं? भुगतान किए गए ऑर्डर रिफंड के लिए चिह्नित होंगे।",
+    "customer": "ग्राहक",
+    "instructions": "निर्देश",
+    "emptyAccepted": "तैयारी के लिए कोई स्वीकृत ऑर्डर प्रतीक्षा में नहीं है।",
+    "filterDate": "तारीख",
+    "filterSearch": "ऑर्डर नंबर खोजें",
+    "filterStatus": "सभी स्थितियां",
+    "newOrderAlert": "नया भुगतान किया हुआ ऑर्डर आया है!"
+  },
+  "summary": {
+    "title": "दैनिक सारांश (IST)",
+    "totalOrders": "कुल ऑर्डर",
+    "completedOrders": "पूरे हुए ऑर्डर",
+    "rejectedCancelled": "अस्वीकृत / रद्द",
+    "pendingPayments": "लंबित भुगतान समस्याएं",
+    "grossValue": "कुल सत्यापित बिक्री",
+    "refundAmount": "रिफंड राशि",
+    "refundPending": "लंबित रिफंड",
+    "netCollected": "शुद्ध प्राप्त राशि",
+    "reconcileBtn": "लंबित भुगतान सिंक करें"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "title": "Campus Canteen",
+  "nav": {
+    "menu": "Menu",
+    "cart": "Cart",
+    "orders": "My Orders",
+    "profile": "Profile"
+  },
+  "menu": {
+    "activeShops": "Campus Food Counters",
+    "categories": "Food Categories",
+    "noShops": "No active food counters found.",
+    "noCategories": "No food categories published yet.",
+    "modulePending": "Live food browsing, cart, and Cashfree checkout will be activated in Modules 4 and 5."
+  },
+  "cart": {
+    "title": "Your Cart",
+    "empty": "Your cart is empty.",
+    "modulePending": "Cart and Cashfree payment checkout will be enabled in Module 5."
+  },
+  "orders": {
+    "title": "My Orders & Pickup QR",
+    "empty": "You have not placed any orders yet.",
+    "modulePending": "Live order tracking and pickup QR codes will be enabled in Modules 5 and 6."
+  },
+  "profile": {
+    "title": "Profile & Language Preferences",
+    "fullName": "Full Name",
+    "email": "Email",
+    "phone": "Mobile Number",
+    "language": "Preferred Language",
+    "saveSuccess": "Profile and language preferences saved.",
+    "saveError": "Could not save profile changes. Please try again."
+  }
+}

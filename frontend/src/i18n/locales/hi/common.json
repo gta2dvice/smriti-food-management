@@ -1,0 +1,24 @@
+{
+  "appName": "स्मृति",
+  "appTagline": "कैंपस फूड मैनेजमेंट सिस्टम",
+  "languageName": "हिन्दी",
+  "switchLanguageLabel": "English",
+  "changeLanguage": "भाषा बदलें",
+  "online": "ऑनलाइन",
+  "offline": "ऑफ़लाइन",
+  "loading": "लोड हो रहा है...",
+  "back": "वापस जाएं",
+  "save": "सहेजें",
+  "saving": "सहेजा जा रहा है...",
+  "saved": "सफलतापूर्वक सहेजा गया।",
+  "signOut": "साइन आउट",
+  "refresh": "रिफ्रेश करें",
+  "setupStatus": "सेटअप स्थिति",
+  "accountOverview": "खाता और भूमिका स्थिति",
+  "roles": {
+    "SUPER_ADMIN": "सुपर एडमिन",
+    "SHOPKEEPER": "दुकानदार",
+    "KITCHEN_STAFF": "रसोई कर्मचारी",
+    "STUDENT": "विद्यार्थी"
+  }
+}

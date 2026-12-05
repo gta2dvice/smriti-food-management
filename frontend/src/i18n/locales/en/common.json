@@ -1,0 +1,24 @@
+{
+  "appName": "Smriti",
+  "appTagline": "Campus Food Management System",
+  "languageName": "English",
+  "switchLanguageLabel": "हिन्दी",
+  "changeLanguage": "Change Language",
+  "online": "Online",
+  "offline": "Offline",
+  "loading": "Loading...",
+  "back": "Back",
+  "save": "Save",
+  "saving": "Saving...",
+  "saved": "Saved successfully.",
+  "signOut": "Sign Out",
+  "refresh": "Refresh",
+  "setupStatus": "Setup Status",
+  "accountOverview": "Account & Role Status",
+  "roles": {
+    "SUPER_ADMIN": "Super Admin",
+    "SHOPKEEPER": "Shopkeeper",
+    "KITCHEN_STAFF": "Kitchen Staff",
+    "STUDENT": "Student"
+  }
+}

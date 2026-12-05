@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildSignedQrPayload,
+  computeTokenHash,
+  parseRawQrString,
+  verifySignedQrPayload
+} from '../supabase/functions/_shared/qr.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+test('QR payload signing, verification, tamper rejection, and expiry enforcement', async () => {
+  const tokenId = '11111111-1111-4111-8111-111111111111';
+  const orderId = '22222222-2222-4222-8222-222222222222';
+  const nonce = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789';
+  const secret = 'server_only_qr_signing_secret_256bit';
+  const nowMs = 1764750000000;
+  const expiresAtMs = nowMs + 3600 * 1000;
+
+  const rawQr = await buildSignedQrPayload({ tokenId, orderId, nonce, expiresAtMs, secret });
+
+  // QR payload never embeds raw nonce or DB token_hash
+  assert.ok(!rawQr.includes(nonce));
+  const hash = await computeTokenHash(tokenId, nonce);
+  assert.equal(hash.length, 64);
+  assert.ok(!rawQr.includes(hash));
+
+  const parsed = parseRawQrString(rawQr);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.tokenId, tokenId);
+
+  const valid = await verifySignedQrPayload({
+    rawQr,
+    nonce,
+    expectedOrderId: orderId,
+    secret,
+    nowMs
+  });
+  assert.equal(valid.ok, true);
+
+  // Tampered signature rejected
+  const tampered = `${rawQr.slice(0, -4)}XXXX`;
+  const badSig = await verifySignedQrPayload({
+    rawQr: tampered,
+    nonce,
+    expectedOrderId: orderId,
+    secret,
+    nowMs
+  });
+  assert.equal(badSig.ok, false);
+  assert.equal(badSig.code, 'QR_INVALID_SIGNATURE');
+
+  // Wrong order ID rejected
+  const wrongOrder = await verifySignedQrPayload({
+    rawQr,
+    nonce,
+    expectedOrderId: '33333333-3333-4333-8333-333333333333',
+    secret,
+    nowMs
+  });
+  assert.equal(wrongOrder.ok, false);
+
+  // Expired token rejected
+  const expired = await verifySignedQrPayload({
+    rawQr,
+    nonce,
+    expectedOrderId: orderId,
+    secret,
+    nowMs: expiresAtMs + 1000
+  });
+  assert.equal(expired.ok, false);
+  assert.equal(expired.code, 'QR_EXPIRED');
+});
+
+test('202612030008_qr_pickup.sql enforces CSPRNG nonces, atomic FOR UPDATE handover, and server-only access', () => {
+  const qrSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612030008_qr_pickup.sql'),
+    'utf8'
+  );
+
+  assert.match(qrSql, /gen_random_bytes\(32\)/);
+  assert.match(qrSql, /digest\(v_token_id::text \|\| ':' \|\| v_nonce, 'sha256'\)/);
+  assert.match(qrSql, /FOR UPDATE/);
+  assert.match(qrSql, /AND status = 'ACTIVE'::public\.qr_token_status/);
+  assert.match(qrSql, /INSERT INTO public\.pickup_records/);
+  assert.match(qrSql, /QR_ALREADY_COLLECTED/);
+  assert.match(qrSql, /QR_PICKUP_CONFIRMED/);
+
+  // Server-only execution for verify & confirm RPCs
+  assert.match(qrSql, /REVOKE ALL ON FUNCTION public\.confirm_pickup_qr\(TEXT, UUID, UUID\) FROM PUBLIC, anon, authenticated;/);
+  assert.match(qrSql, /GRANT EXECUTE ON FUNCTION public\.confirm_pickup_qr\(TEXT, UUID, UUID\) TO service_role;/);
+
+  const fnCount = (qrSql.match(/CREATE OR REPLACE FUNCTION/g) || []).length;
+  const searchPathCount = (qrSql.match(/SET search_path = public, extensions, pg_temp/g) || []).length;
+  assert.equal(searchPathCount, fnCount);
+
+  // Frontend scanner disables verification/handover when offline
+  const scannerUi = fs.readFileSync(
+    path.join(ROOT, 'frontend/src/pages/shopkeeper/ShopkeeperQrScanPage.jsx'),
+    'utf8'
+  );
+  assert.match(scannerUi, /if \(!isOnline/);
+  assert.match(scannerUi, /qr:scanner\.offlineWarning/);
+});

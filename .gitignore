@@ -1,0 +1,23 @@
+# Environment & secrets (never commit real credentials)
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+frontend/dist/
+
+# Vercel & Supabase local temp state
+.vercel/
+supabase/.temp/
+supabase/.branches/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*

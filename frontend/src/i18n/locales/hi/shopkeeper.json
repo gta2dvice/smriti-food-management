@@ -1,0 +1,40 @@
+{
+  "title": "दुकानदार सरल मोड",
+  "nav": {
+    "dashboard": "डैशबोर्ड",
+    "newOrders": "नए ऑर्डर",
+    "preparing": "तैयार किया जा रहा है",
+    "ready": "लेने के लिए तैयार",
+    "scanQr": "QR स्कैन करें",
+    "availability": "खाने की उपलब्धता",
+    "completed": "पूरा हुआ",
+    "summary": "दैनिक सारांश"
+  },
+  "actions": {
+    "acceptOrder": "ऑर्डर स्वीकार करें",
+    "rejectOrder": "ऑर्डर अस्वीकार करें",
+    "markReady": "तैयार चिह्नित करें",
+    "openScanner": "QR स्कैनर खोलें",
+    "manageAvailability": "खाने की उपलब्धता बदलें",
+    "muteAlerts": "आवाज़ बंद करें",
+    "unmuteAlerts": "आवाज़ चालू"
+  },
+  "dashboard": {
+    "newCount": "नए ऑर्डर",
+    "preparingCount": "तैयार हो रहे हैं",
+    "readyCount": "लेने के लिए तैयार",
+    "completedToday": "आज पूरे हुए",
+    "connectionLive": "कनेक्टेड",
+    "connectionOffline": "ऑफ़लाइन — इंटरनेट जांचें",
+    "assignedCounter": "निर्धारित काउंटर",
+    "quickShortcuts": "त्वरित कार्य",
+    "emptyNew": "अभी कोई नया ऑर्डर नहीं है।",
+    "emptyPreparing": "अभी कोई ऑर्डर तैयार नहीं हो रहा है।",
+    "emptyReady": "अभी कोई ऑर्डर लेने के लिए प्रतीक्षा में नहीं है।",
+    "emptyCompleted": "अभी कोई पूरा हुआ ऑर्डर नहीं है।",
+    "modulePendingOrders": "लाइव ऑर्डर प्रोसेसिंग (स्वीकार / अस्वीकार / तैयार) और रीयलटाइम अपडेट मॉड्यूल 5 में सक्रिय होंगे।",
+    "modulePendingMenu": "मेनू आइटम संपादन और 1-टैप उपलब्धता नियंत्रण मॉड्यूल 4 में सक्रिय होंगे।",
+    "modulePendingQr": "कैमरा QR स्कैनिंग और सुरक्षित पिकअप पुष्टि मॉड्यूल 6 में सक्रिय होंगे।",
+    "modulePendingSummary": "दैनिक बिक्री और भुगतान विवरण मॉड्यूल 5 में सक्रिय होंगे।"
+  }
+}

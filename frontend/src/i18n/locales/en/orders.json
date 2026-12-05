@@ -1,0 +1,79 @@
+{
+  "status": {
+    "PENDING_PAYMENT": "Payment Pending",
+    "NEW": "New Order",
+    "ACCEPTED": "Order Accepted",
+    "PREPARING": "Preparing",
+    "READY_FOR_PICKUP": "Ready for Pickup",
+    "COMPLETED": "Completed",
+    "REJECTED": "Rejected",
+    "CANCELLED": "Cancelled"
+  },
+  "paymentStatus": {
+    "UNPAID": "Unpaid",
+    "INITIATED": "Payment Initiated",
+    "PENDING": "Payment Pending",
+    "PAID": "Payment Successful",
+    "FAILED": "Payment Failed",
+    "REFUND_ELIGIBLE": "Refund Eligible",
+    "REFUND_PENDING": "Refund Pending",
+    "REFUNDED": "Refunded"
+  },
+  "cart": {
+    "addToCart": "Add to Cart",
+    "addedNotice": "Added to cart",
+    "differentShopConfirm": "Your cart has items from another counter. Clear current cart and add this item?",
+    "subtotal": "Subtotal",
+    "serviceCharge": "Service Charge",
+    "totalPayable": "Total Payable",
+    "instructionsLabel": "Special Instructions (optional)",
+    "instructionsPlaceholder": "Less spicy, no onion, etc.",
+    "checkoutBtn": "Proceed to Pay (Cashfree)",
+    "initiating": "Starting secure checkout...",
+    "clearCart": "Clear Cart",
+    "remove": "Remove"
+  },
+  "student": {
+    "verifyingPayment": "Verifying payment with Cashfree...",
+    "paymentVerifiedNotice": "Payment verified by server.",
+    "cancelOrderBtn": "Cancel Order",
+    "confirmCancel": "Cancel this order? If already paid, it will become eligible for refund.",
+    "verifyPaymentBtn": "Verify Payment Status",
+    "itemsLabel": "Items",
+    "orderNumber": "Order",
+    "placedAt": "Placed at",
+    "rejectionReason": "Reason",
+    "readyPickupNote": "Your order is ready for counter pickup. QR pickup codes will activate in Module 6.",
+    "timeline": "Order Timeline"
+  },
+  "shopkeeper": {
+    "acceptedTab": "Accepted",
+    "historyTab": "Order History",
+    "acceptBtn": "Accept Order",
+    "rejectBtn": "Reject Order",
+    "markPreparingBtn": "Mark Preparing",
+    "markReadyBtn": "Mark Ready",
+    "initiateRefundBtn": "Initiate Cashfree Refund",
+    "rejectPrompt": "Enter rejection reason (e.g. Item finished / Counter closing):",
+    "rejectConfirm": "Are you sure you want to reject this order? Paid orders will be marked for refund.",
+    "customer": "Customer",
+    "instructions": "Instructions",
+    "emptyAccepted": "No accepted orders waiting for preparation.",
+    "filterDate": "Date",
+    "filterSearch": "Search Order #",
+    "filterStatus": "All Statuses",
+    "newOrderAlert": "New paid order received!"
+  },
+  "summary": {
+    "title": "Daily Summary (IST)",
+    "totalOrders": "Total Orders",
+    "completedOrders": "Completed Orders",
+    "rejectedCancelled": "Rejected / Cancelled",
+    "pendingPayments": "Pending Payment Issues",
+    "grossValue": "Gross Verified Sales",
+    "refundAmount": "Refunded Amount",
+    "refundPending": "Refunds Pending",
+    "netCollected": "Net Collected Revenue",
+    "reconcileBtn": "Sync Pending Payments"
+  }
+}

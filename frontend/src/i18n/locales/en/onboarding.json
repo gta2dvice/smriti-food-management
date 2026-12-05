@@ -1,0 +1,21 @@
+{
+  "languageScreen": {
+    "title": "Choose Your Language",
+    "subtitle": "Select your preferred language. You can change this anytime later.",
+    "englishTitle": "ENGLISH",
+    "englishCta": "Continue in English",
+    "hindiTitle": "हिन्दी",
+    "hindiCta": "हिन्दी में जारी रखें"
+  },
+  "roleScreen": {
+    "title": "Who are you?",
+    "subtitle": "Choose how you want to sign in to Smriti.",
+    "studentTitle": "Student",
+    "studentDesc": "Browse canteen food, place orders, pay securely, and show pickup QR codes.",
+    "studentCta": "Continue as Student",
+    "shopkeeperTitle": "Shopkeeper",
+    "shopkeeperDesc": "Manage incoming orders, mark food ready, scan pickup QR codes, and update availability.",
+    "shopkeeperCta": "Continue as Shopkeeper",
+    "shopkeeperSecurityNote": "Shopkeeper access requires an account authorised by the campus Super Admin."
+  }
+}

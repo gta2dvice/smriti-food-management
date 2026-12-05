@@ -1,0 +1,146 @@
+import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import { HttpAuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
+import {
+  CASHFREE_API_VERSION,
+  getCashfreeBaseUrl,
+  paiseToCashfreeAmount
+} from '../_shared/cashfree.mjs';
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'METHOD_NOT_ALLOWED', message: 'Use POST.' }, 405);
+  }
+
+  try {
+    const { adminClient, userClient, callerId } = await requireAuthenticatedUser(req);
+    const body = await req.json().catch(() => null);
+
+    if (!body || !body.shop_id || !Array.isArray(body.items) || body.items.length === 0) {
+      return jsonResponse({ error: 'INVALID_REQUEST', message: 'shop_id and non-empty items are required.' }, 400);
+    }
+
+    const cfClientId = Deno.env.get('CASHFREE_APP_ID');
+    const cfClientSecret = Deno.env.get('CASHFREE_SECRET_KEY');
+    const cfMode = Deno.env.get('CASHFREE_ENV') || 'sandbox';
+    const returnBaseUrl = Deno.env.get('APP_PUBLIC_URL') || body.return_base_url || 'http://localhost:5173';
+
+    if (!cfClientId || !cfClientSecret) {
+      return jsonResponse(
+        { error: 'PAYMENT_GATEWAY_NOT_CONFIGURED', message: 'Cashfree server secrets are not configured.' },
+        503
+      );
+    }
+
+    // 1. Create order + reserve inventory transactionally using authoritative DB prices
+    const { data: orderResult, error: orderErr } = await userClient.rpc('create_order_with_items', {
+      p_shop_id: body.shop_id,
+      p_counter_id: body.counter_id || null,
+      p_items: body.items,
+      p_special_instructions: body.special_instructions || null
+    });
+
+    if (orderErr || !orderResult?.order) {
+      const msg = orderErr?.message || 'Unable to create order.';
+      const status = msg.includes('INSUFFICIENT_STOCK') || msg.includes('ITEM_UNAVAILABLE') ? 409 : 400;
+      return jsonResponse({ error: 'ORDER_CREATION_FAILED', message: msg }, status);
+    }
+
+    const order = orderResult.order;
+    const providerOrderId = `cf_${order.id.replace(/-/g, '')}`;
+    const idempotencyKey = `init_${order.id}`;
+
+    const { data: customer } = await adminClient
+      .from('users')
+      .select('full_name, email, phone')
+      .eq('id', callerId)
+      .single();
+
+    const safePhone =
+      customer?.phone && /^\d{10}$/.test(customer.phone.replace(/\D/g, '').slice(-10))
+        ? customer.phone.replace(/\D/g, '').slice(-10)
+        : '9999999999';
+
+    // 2. Call Cashfree Create Order API (v2025-01-01)
+    const cfRes = await fetch(`${getCashfreeBaseUrl(cfMode)}/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-version': CASHFREE_API_VERSION,
+        'x-client-id': cfClientId,
+        'x-client-secret': cfClientSecret
+      },
+      body: JSON.stringify({
+        order_id: providerOrderId,
+        order_amount: paiseToCashfreeAmount(order.total_paise),
+        order_currency: 'INR',
+        customer_details: {
+          customer_id: callerId,
+          customer_name: customer?.full_name || 'Student',
+          customer_email: customer?.email || undefined,
+          customer_phone: safePhone
+        },
+        order_meta: {
+  return_url: `${returnBaseUrl.replace(/\/$/, '')}/student/orders?order_id=${order.id}&cf_order_id=${providerOrderId}`,
+  notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`
+}
+      })
+    });
+
+    const cfJson = await cfRes.json().catch(() => ({}));
+
+    if (!cfRes.ok || !cfJson?.payment_session_id) {
+      // Failed gateway initiation must release held inventory immediately
+      await userClient.rpc('cancel_order_by_student', {
+        p_order_id: order.id,
+        p_reason: 'Payment session initiation failed'
+      });
+
+      return jsonResponse(
+        {
+          error: 'CASHFREE_INITIATE_FAILED',
+          message: cfJson?.message || 'Unable to create Cashfree payment session.'
+        },
+        502
+      );
+    }
+
+    // 3. Persist INITIATED payment record and update order payment_status
+    const { error: payInsertErr } = await adminClient.from('payments').insert({
+      order_id: order.id,
+      provider: 'CASHFREE',
+      provider_order_id: providerOrderId,
+      amount_paise: order.total_paise,
+      currency: 'INR',
+      status: 'INITIATED',
+      idempotency_key: idempotencyKey,
+      raw_payload: cfJson
+    });
+
+    if (payInsertErr) {
+      return jsonResponse({ error: 'PAYMENT_RECORD_FAILED', message: payInsertErr.message }, 500);
+    }
+
+    await adminClient
+      .from('orders')
+      .update({ payment_status: 'INITIATED' })
+      .eq('id', order.id);
+
+    return jsonResponse(
+      {
+        order,
+        provider_order_id: providerOrderId,
+        payment_session_id: cfJson.payment_session_id,
+        reservation_expires_at: orderResult.reservation_expires_at
+      },
+      200
+    );
+  } catch (err) {
+    if (err instanceof HttpAuthError) {
+      return jsonResponse({ error: err.code, message: err.message }, err.status);
+    }
+    return jsonResponse({ error: 'INTERNAL_ERROR', message: 'Unexpected server error.' }, 500);
+  }
+});

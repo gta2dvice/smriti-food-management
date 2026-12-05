@@ -1,0 +1,40 @@
+{
+  "title": "Shopkeeper Simple Mode",
+  "nav": {
+    "dashboard": "Dashboard",
+    "newOrders": "New Orders",
+    "preparing": "Preparing",
+    "ready": "Ready for Pickup",
+    "scanQr": "Scan QR",
+    "availability": "Food Availability",
+    "completed": "Completed",
+    "summary": "Daily Summary"
+  },
+  "actions": {
+    "acceptOrder": "Accept Order",
+    "rejectOrder": "Reject Order",
+    "markReady": "Mark as Ready",
+    "openScanner": "Open QR Scanner",
+    "manageAvailability": "Manage Food Availability",
+    "muteAlerts": "Mute Alerts",
+    "unmuteAlerts": "Sound On"
+  },
+  "dashboard": {
+    "newCount": "New Orders",
+    "preparingCount": "Preparing",
+    "readyCount": "Ready for Pickup",
+    "completedToday": "Completed Today",
+    "connectionLive": "Connected",
+    "connectionOffline": "Offline — Check Internet",
+    "assignedCounter": "Assigned Counter",
+    "quickShortcuts": "Quick Actions",
+    "emptyNew": "No new orders right now.",
+    "emptyPreparing": "No orders currently preparing.",
+    "emptyReady": "No orders waiting for pickup.",
+    "emptyCompleted": "No completed orders yet.",
+    "modulePendingOrders": "Live order processing (Accept / Reject / Ready) and Realtime updates will be activated in Module 5.",
+    "modulePendingMenu": "Menu item editing and 1-tap availability controls will be activated in Module 4.",
+    "modulePendingQr": "Camera QR scanning and atomic pickup confirmation will be activated in Module 6.",
+    "modulePendingSummary": "Daily sales totals and payment breakdown will be activated in Module 5."
+  }
+}
