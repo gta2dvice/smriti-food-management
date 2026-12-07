@@ -59,7 +59,7 @@ Deno.serve(async (req: Request) => {
       });
 
       if (error) {
-        return jsonResponse({ error: 'WEBHOOK_PROCESSING_FAILED', message: error.message }, 500);
+        return jsonResponse({ error: 'WEBHOOK_PROCESSING_FAILED' }, 500);
       }
 
       return jsonResponse({ ok: true, result: data }, 200);
@@ -74,13 +74,13 @@ Deno.serve(async (req: Request) => {
     });
 
     if (refundErr) {
-      return jsonResponse({ error: 'REFUND_WEBHOOK_FAILED', message: refundErr.message }, 500);
+      return jsonResponse({ error: 'REFUND_WEBHOOK_FAILED' }, 500);
     }
 
     return jsonResponse({ ok: true, refund: refundData }, 200);
   } catch (err) {
     return jsonResponse(
-      { error: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : 'Unexpected error' },
+      { error: 'INTERNAL_ERROR' },
       500
     );
   }

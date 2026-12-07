@@ -1,5 +1,6 @@
 {
   "student": {
+    "ticketTitle": "Pickup ticket",
     "showQrBtn": "Show Pickup QR",
     "hideQrBtn": "Hide QR",
     "loadingQr": "Loading secure pickup QR...",
@@ -20,7 +21,11 @@
     "confirming": "Confirming handover...",
     "scanNextBtn": "Scan Next Order",
     "offlineWarning": "Internet connection required to verify and confirm food pickup. Offline verification is disabled.",
-    "cameraError": "Camera unavailable or permission denied. Check browser permissions or paste QR manually.",
+    "cameraError": "Camera could not start. Check browser camera permission and try again.",
+    "cameraStarting": "Opening the camera…",
+    "retryCamera": "Retry Camera",
+    "troubleshooting": "Troubleshooting",
+    "manualHelp": "If the camera still cannot scan, you can enter the QR content here. It will still be verified by the server.",
     "verifiedTitle": "Order Verified",
     "alreadyCollectedTitle": "Already Collected",
     "alreadyCollectedMsg": "This pickup QR has already been used to collect the order.",
@@ -29,6 +34,15 @@
     "completedTitle": "Handover Confirmed",
     "completedMsg": "Order has been marked Completed and the QR token is now permanently used.",
     "ineligibleTitle": "Invalid or Ineligible QR",
-    "ineligibleMsg": "This QR code is invalid, expired, cancelled, or belongs to another shop."
+    "ineligibleMsg": "This QR code is invalid, expired, cancelled, or belongs to another shop.",
+    "selectedOrderTitle": "Pickup for order #{{order}}",
+    "selectedOrderSubtitle": "Scan the QR shown by the student. The server will check that it belongs to this order before confirming pickup.",
+    "continuousMode": "Keep the camera ready for the next pickup",
+    "continuousNextBtn": "Confirm & scan next order",
+    "continuousReady": "Order #{{order}} collected. Scanner is ready for the next pickup.",
+    "orderMismatchTitle": "This QR is for a different order",
+    "orderMismatchMsg": "No order was changed. Ask for the pickup QR belonging to the selected order, or use Quick QR Scanner to serve the order shown by the QR.",
+    "errorTitle": "Could not verify this QR",
+    "networkError": "The server could not verify this pickup right now. Check the connection and try again. No order was completed."
   }
 }

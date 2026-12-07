@@ -41,3 +41,26 @@ test('cart state operations and integer paise totals calculate accurately', () =
   assert.equal(cart.shopId, null);
   assert.equal(cart.items.length, 0);
 });
+
+test('cart quantity updates respect an available stock limit and remove at zero', () => {
+  const menuItem = { id: 'limited', shop_id: 's1', name_en: 'Thali', name_hi: 'थाली', price_paise: 5000 };
+  let cart = { shopId: null, items: [] };
+  cart = addCartItem(cart, menuItem, 2);
+  cart = addCartItem(cart, menuItem, 2);
+  cart = addCartItem(cart, menuItem, 2);
+  assert.equal(cart.items[0].quantity, 2);
+
+  cart = updateCartItemQty(cart, 'limited', 8, 2);
+  assert.equal(cart.items[0].quantity, 2);
+  cart = updateCartItemQty(cart, 'limited', 1, 2);
+  assert.equal(cart.items[0].quantity, 1);
+  cart = updateCartItemQty(cart, 'limited', 0, 2);
+  assert.deepEqual(cart, { shopId: null, items: [] });
+});
+
+test('cart refuses to add inventory items when no stock is available', () => {
+  const cart = addCartItem({ shopId: null, items: [] }, {
+    id: 'sold-out', shop_id: 's1', name_en: 'Soup', price_paise: 2500
+  }, 0);
+  assert.deepEqual(cart, { shopId: null, items: [] });
+});

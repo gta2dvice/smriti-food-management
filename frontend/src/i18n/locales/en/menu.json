@@ -59,14 +59,22 @@
     "updateStockBtn": "Update Stock",
     "empty": "No menu items added yet. Tap '+ Add Food Item' to begin.",
     "tapToToggle": "Tap button to switch availability immediately",
+    "markAvailable": "Mark available",
+    "markUnavailable": "Mark sold out",
+    "cannotEnableOutOfStock": "Add stock before marking this item available.",
     "stockZeroNote": "Tracked stock is 0 — item is automatically marked Unavailable."
   },
   "student": {
     "allCategories": "All Items",
+    "availabilitySearch": "Search food name...",
+    "availabilityAllCategories": "All categories",
     "searchPlaceholder": "Search food...",
     "availableTag": "Available",
     "unavailableTag": "Currently Unavailable",
+    "stockRemaining": "{{count}} available",
     "noItems": "No menu items available in this category yet.",
+    "imageUnavailable": "Image unavailable",
+    "foodPlaceholder": "Food item",
     "orderingPendingNote": "Menu is live. Cart, Cashfree checkout, and pickup QR ordering will be enabled in Modules 5 and 6."
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { getLocalizedText } from '../../i18n/localizedContent.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { ROLES } from '../../lib/roles.js';
 import { formatCurrencyPaise, formatNumber } from '../../i18n/formatters.js';
@@ -49,7 +50,7 @@ export default function ShopkeeperMenuPage() {
   const { profile } = useAuth();
   const { activeAssignment } = useOutletContext();
   const shopId = activeAssignment?.shop_id;
-  const canEdit = profile?.role === ROLES.SHOPKEEPER || profile?.role === ROLES.SUPER_ADMIN;
+  const canEdit = profile?.role === ROLES.SHOPKEEPER;
 
   const [tab, setTab] = useState('availability');
   const [categories, setCategories] = useState([]);
@@ -121,6 +122,7 @@ export default function ShopkeeperMenuPage() {
       ) : tab === 'availability' ? (
         <QuickAvailabilityTab
           items={items}
+          categories={categories}
           canEdit={canEdit}
           lang={i18n.language}
           t={t}
@@ -153,9 +155,11 @@ export default function ShopkeeperMenuPage() {
   );
 }
 
-function QuickAvailabilityTab({ items, canEdit, lang, t, onFeedback, onReload }) {
+function QuickAvailabilityTab({ items, categories, canEdit, lang, t, onFeedback, onReload }) {
   const [busyId, setBusyId] = useState(null);
   const [stockDrafts, setStockDrafts] = useState({});
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
 
   async function handleToggle(item) {
     if (!canEdit) return;
@@ -203,15 +207,31 @@ function QuickAvailabilityTab({ items, canEdit, lang, t, onFeedback, onReload })
     );
   }
 
+  const normalizedSearch = search.trim().toLocaleLowerCase(lang === 'hi' ? 'hi-IN' : 'en-IN');
+  const filteredItems = items.filter((item) => {
+    const matchesCategory = categoryFilter === 'ALL' || item.category_id === categoryFilter;
+    const searchableText = `${item.name_en || ''} ${item.name_hi || ''}`.toLocaleLowerCase(lang === 'hi' ? 'hi-IN' : 'en-IN');
+    return matchesCategory && (!normalizedSearch || searchableText.includes(normalizedSearch));
+  });
+
   return (
     <div className="space-y-3">
-      <p className="text-xs font-medium text-slate-600">{t('menu:items.tapToToggle')}</p>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,0.7fr)]">
+        <label className="sr-only" htmlFor="shopkeeper-menu-search">{t('menu:student.availabilitySearch')}</label>
+        <input id="shopkeeper-menu-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t('menu:student.availabilitySearch')} className="min-h-12 rounded-lg border border-stone-300 bg-white px-4 text-base text-stone-950 placeholder:text-stone-500 focus:border-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-700/30" />
+        <label className="sr-only" htmlFor="shopkeeper-menu-category">{t('menu:student.availabilityAllCategories')}</label>
+        <select id="shopkeeper-menu-category" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} className="min-h-12 rounded-lg border border-stone-300 bg-white px-3 text-base font-semibold text-stone-900 focus:border-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-700/30">
+          <option value="ALL">{t('menu:student.availabilityAllCategories')}</option>
+          {categories.map((category) => <option key={category.id} value={category.id}>{getLocalizedText(category, 'name_en', 'name_hi', lang)}</option>)}
+        </select>
+      </div>
+      <p className="text-sm font-medium text-stone-700">{t('menu:items.tapToToggle')}</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        {items.map((item) => {
+        {filteredItems.map((item) => {
           const stockQty = item.inventory?.stock_quantity ?? 0;
           const reservedQty = item.inventory?.reserved_quantity ?? 0;
           const availableStock = Math.max(0, stockQty - reservedQty);
-          const displayName = lang === 'hi' ? item.name_hi : item.name_en;
+          const displayName = getLocalizedText(item, 'name_en', 'name_hi', lang);
 
           return (
             <div
@@ -220,8 +240,8 @@ function QuickAvailabilityTab({ items, canEdit, lang, t, onFeedback, onReload })
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h3 className="truncate text-base font-bold text-slate-900">{displayName}</h3>
-                  <p className="text-sm font-semibold text-slate-700">
+                  <h3 className="break-words text-lg font-bold text-stone-950">{displayName}</h3>
+                  <p className="text-base font-bold text-stone-800">
                     {formatCurrencyPaise(item.price_paise, lang)}
                   </p>
                   <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
@@ -230,7 +250,10 @@ function QuickAvailabilityTab({ items, canEdit, lang, t, onFeedback, onReload })
                         {t('menu:status.hidden')}
                       </span>
                     )}
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">
+                    <span className={`rounded-full px-2.5 py-1 text-sm font-semibold ${item.is_available ? 'bg-emerald-100 text-emerald-950' : 'bg-stone-200 text-stone-800'}`}>
+                      {item.is_available ? t('menu:status.available') : t('menu:status.unavailable')}
+                    </span>
+                    <span className="rounded-full bg-stone-100 px-2.5 py-1 text-sm text-stone-800">
                       {item.track_inventory
                         ? `${t('menu:status.inStock')}: ${formatNumber(availableStock, lang)}`
                         : t('menu:status.manual')}
@@ -241,19 +264,19 @@ function QuickAvailabilityTab({ items, canEdit, lang, t, onFeedback, onReload })
                 {canEdit ? (
                   <button
                     type="button"
-                    disabled={busyId === item.id}
                     onClick={() => handleToggle(item)}
-                    className={`min-h-14 min-w-32 shrink-0 rounded-xl px-4 py-2 text-sm font-bold text-white transition-colors disabled:opacity-50 ${
+                    disabled={!item.is_available && item.track_inventory && availableStock <= 0 || busyId === item.id}
+                    className={`min-h-14 min-w-36 shrink-0 rounded-xl px-4 py-2 text-base font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
                       item.is_available
-                        ? 'bg-emerald-700 hover:bg-emerald-800'
-                        : 'bg-red-600 hover:bg-red-700'
+                        ? 'bg-stone-800 text-white hover:bg-stone-900'
+                        : 'bg-emerald-800 text-white hover:bg-emerald-900'
                     }`}
                   >
-                    {item.is_available ? t('menu:status.available') : t('menu:status.unavailable')}
+                    {busyId === item.id ? t('common:saving') : item.is_available ? t('menu:items.markUnavailable') : item.track_inventory && availableStock <= 0 ? t('menu:items.cannotEnableOutOfStock') : t('menu:items.markAvailable')}
                   </button>
                 ) : (
                   <span
-                    className={`rounded-xl px-3 py-2 text-xs font-bold text-white ${
+                    className={`rounded-xl px-3 py-2 text-sm font-bold text-white ${
                       item.is_available ? 'bg-emerald-700' : 'bg-red-600'
                     }`}
                   >
@@ -290,6 +313,7 @@ function QuickAvailabilityTab({ items, canEdit, lang, t, onFeedback, onReload })
           );
         })}
       </div>
+      {filteredItems.length === 0 && <p className="rounded-xl border border-stone-200 bg-white p-6 text-center text-base font-medium text-stone-700">{t('menu:student.noItems')}</p>}
     </div>
   );
 }
@@ -509,7 +533,7 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
                 <option value="">{t('menu:items.uncategorized')}</option>
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
-                    {lang === 'hi' ? cat.name_hi : cat.name_en}
+                  {getLocalizedText(cat, 'name_en', 'name_hi', lang)}
                   </option>
                 ))}
               </select>
@@ -643,7 +667,7 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
                 {item.image_url ? (
                   <img
                     src={item.image_url}
-                    alt={lang === 'hi' ? item.name_hi : item.name_en}
+                    alt={getLocalizedText(item, 'name_en', 'name_hi', lang)}
                     onError={(e) => {
                       e.currentTarget.style.display = 'none';
                     }}
@@ -656,14 +680,12 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
                 )}
                 <div>
                   <p className="font-bold text-slate-900">
-                    {lang === 'hi' ? item.name_hi : item.name_en}
+                    {getLocalizedText(item, 'name_en', 'name_hi', lang)}
                   </p>
                   <p className="text-xs text-slate-600">
                     {formatCurrencyPaise(item.price_paise, lang)} •{' '}
                     {item.food_categories
-                      ? lang === 'hi'
-                        ? item.food_categories.name_hi
-                        : item.food_categories.name_en
+                      ? getLocalizedText(item.food_categories, 'name_en', 'name_hi', lang)
                       : t('menu:items.uncategorized')}
                   </p>
                 </div>
@@ -889,7 +911,7 @@ function CategoriesTab({ shopId, categories, canEdit, lang, t, onFeedback, onRel
             <div key={cat.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
               <div>
                 <p className="font-bold text-slate-900">
-                  {lang === 'hi' ? cat.name_hi : cat.name_en}
+                    {getLocalizedText(cat, 'name_en', 'name_hi', lang)}
                 </p>
                 <p className="text-xs text-slate-600">
                   {cat.is_active ? t('menu:status.active') : t('menu:status.inactive')}

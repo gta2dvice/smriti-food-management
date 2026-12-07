@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import i18n, { getSavedLanguage, saveLanguageLocally } from '../i18n/index.js';
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
 import { STAFF_ROLES } from '../lib/roles.js';
+import { clearAuthReturnPath } from '../lib/authNavigation.js';
+import { readShopkeeperAlertPreferences, saveShopkeeperAlertPreferences } from '../lib/shopkeeperAlerts.js';
 
 const AuthContext = createContext(null);
 
@@ -20,42 +22,56 @@ export function AuthProvider({ children }) {
     setStaffAssignments([]);
   }, []);
 
-  /**
-   * Persists language choice locally and syncs to user_preferences when signed in.
-   */
+  /** Language is a device preference; keep it local so language switching never depends on profile-write access. */
   const changeAppLanguage = useCallback(
     async (nextLang) => {
       const normalized = saveLanguageLocally(nextLang);
       await i18n.changeLanguage(normalized);
       setPreferences((prev) => (prev ? { ...prev, language: normalized } : prev));
 
-      if (supabase && session?.user?.id) {
-        await supabase
-          .from('user_preferences')
-          .upsert({ user_id: session.user.id, language: normalized }, { onConflict: 'user_id' });
-      }
       return normalized;
     },
-    [session?.user?.id]
+    []
   );
 
-  const toggleSoundPreference = useCallback(async () => {
-    const nextSound = !(preferences?.sound_enabled ?? true);
+  const setSoundPreference = useCallback(async (nextSound) => {
     setPreferences((prev) => ({
       language: prev?.language || i18n.language || 'en',
       voice_enabled: prev?.voice_enabled ?? false,
-      sound_enabled: nextSound
+      sound_enabled: Boolean(nextSound)
     }));
 
     if (supabase && session?.user?.id) {
-      await supabase
+      const { error } = await supabase
         .from('user_preferences')
         .upsert(
-          { user_id: session.user.id, sound_enabled: nextSound },
+          { user_id: session.user.id, sound_enabled: Boolean(nextSound) },
           { onConflict: 'user_id' }
         );
+      return { error };
     }
-  }, [preferences?.sound_enabled, session?.user?.id]);
+    return { error: null };
+  }, [session?.user?.id]);
+
+  const setAlertPreferences = useCallback(async ({ soundEnabled, voiceEnabled }) => {
+    const next = {
+      sound_enabled: Boolean(soundEnabled),
+      voice_enabled: Boolean(voiceEnabled)
+    };
+    const userId = session?.user?.id;
+    if (!saveShopkeeperAlertPreferences(userId, {
+      soundEnabled: next.sound_enabled,
+      voiceEnabled: next.voice_enabled
+    })) {
+      return { error: new Error('Shopkeeper alert preferences could not be saved on this device.') };
+    }
+    setPreferences((prev) => ({
+      language: prev?.language || i18n.language || 'en',
+      ...prev,
+      ...next
+    }));
+    return { error: null };
+  }, [session?.user?.id]);
 
   /**
    * Loads authoritative user profile, preferences, and staff assignments from PostgreSQL.
@@ -65,10 +81,20 @@ export function AuthProvider({ children }) {
     async (activeSession) => {
       if (!supabase || !activeSession?.user) {
         clearAuthState();
-        return;
+        return { profile: null, staffAssignments: [], error: new Error('Account session unavailable.') };
       }
 
       const uid = activeSession.user.id;
+      const sessionIsCurrent = async () => {
+        const { data, error } = await supabase.auth.getSession();
+        return !error && data.session?.access_token === activeSession.access_token;
+      };
+      const staleSessionResult = () => ({
+        profile: null,
+        staffAssignments: [],
+        error: new Error('Authentication session changed.'),
+        stale: true
+      });
 
       let { data: userRow, error: userErr } = await supabase
         .from('users')
@@ -77,6 +103,7 @@ export function AuthProvider({ children }) {
         .maybeSingle();
 
       if (!userErr && !userRow) {
+        if (!(await sessionIsCurrent())) return staleSessionResult();
         const ensured = await supabase.rpc('ensure_my_profile');
         if (!ensured.error && ensured.data) {
           userRow = ensured.data;
@@ -86,16 +113,22 @@ export function AuthProvider({ children }) {
       }
 
       if (userErr || !userRow) {
+        if (!(await sessionIsCurrent())) return staleSessionResult();
         clearAuthState();
         setAuthNotice('PROFILE_LOAD_FAILED');
-        return;
+        return {
+          profile: null,
+          staffAssignments: [],
+          error: userErr || new Error('Account profile unavailable.')
+        };
       }
 
       if (!userRow.is_active) {
+        if (!(await sessionIsCurrent())) return staleSessionResult();
         await supabase.auth.signOut();
         clearAuthState();
         setAuthNotice('ACCOUNT_INACTIVE');
-        return;
+        return { profile: null, staffAssignments: [], error: new Error('Account inactive.') };
       }
 
       const { data: prefsRow } = await supabase
@@ -104,15 +137,14 @@ export function AuthProvider({ children }) {
         .eq('user_id', uid)
         .maybeSingle();
 
-      // Sync language: if device has explicit onboarding selection, persist to DB;
-      // otherwise adopt DB preference on a fresh device.
+      // Keep the device language choice in sync with the account preference.
       const deviceLang = getSavedLanguage();
-      const effectivePrefs = prefsRow || { language: 'en', sound_enabled: true, voice_enabled: false };
+      const effectivePrefs = {
+        ...(prefsRow || { language: 'en', sound_enabled: true, voice_enabled: false }),
+        ...(readShopkeeperAlertPreferences(uid) || {})
+      };
 
       if (deviceLang && effectivePrefs.language !== deviceLang) {
-        await supabase
-          .from('user_preferences')
-          .upsert({ user_id: uid, language: deviceLang }, { onConflict: 'user_id' });
         effectivePrefs.language = deviceLang;
       } else if (!deviceLang && effectivePrefs.language) {
         saveLanguageLocally(effectivePrefs.language);
@@ -128,11 +160,14 @@ export function AuthProvider({ children }) {
         staffRows = assigned || [];
       }
 
+      if (!(await sessionIsCurrent())) return staleSessionResult();
+
       setSession(activeSession);
       setProfile(userRow);
       setPreferences(effectivePrefs);
       setStaffAssignments(staffRows);
       setAuthNotice(null);
+      return { profile: userRow, staffAssignments: staffRows, error: null };
     },
     [clearAuthState]
   );
@@ -166,7 +201,7 @@ export function AuthProvider({ children }) {
         setLoading(false);
         return;
       }
-      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'PASSWORD_RECOVERY') {
         await loadAuthoritativeAccount(nextSession);
         if (mounted) setLoading(false);
       }
@@ -188,10 +223,53 @@ export function AuthProvider({ children }) {
       password
     });
     if (error) return { error };
-    if (data.session) {
-      await loadAuthoritativeAccount(data.session);
+    if (!data.session) {
+      return {
+        data,
+        profile: null,
+        staffAssignments: [],
+        error: new Error('Authentication returned no session.')
+      };
     }
-    return { data };
+    const account = await loadAuthoritativeAccount(data.session);
+    return { data, ...account };
+  }
+
+  async function requestPasswordReset(email) {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    const redirectTo = new URL('/auth/update-password', window.location.origin).toString();
+    return supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+  }
+
+  async function updatePassword(password, nonce = null) {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    return supabase.auth.updateUser({ password, ...(nonce ? { nonce } : {}) });
+  }
+
+  async function updateEmail(email, nonce = null) {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    if (!session || !(await isCurrentSession(session))) {
+      return { error: new Error('Authentication session unavailable.') };
+    }
+    const redirectTo = new URL('/student/profile', window.location.origin).toString();
+    return supabase.auth.updateUser(
+      { email: email.trim().toLowerCase(), ...(nonce ? { nonce } : {}) },
+      { emailRedirectTo: redirectTo }
+    );
+  }
+
+  async function sendReauthenticationCode() {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    if (!session || !(await isCurrentSession(session))) {
+      return { error: new Error('Authentication session unavailable.') };
+    }
+    return supabase.auth.reauthenticate();
+  }
+
+  async function isCurrentSession(expectedSession) {
+    if (!supabase || !expectedSession?.access_token) return false;
+    const { data, error } = await supabase.auth.getSession();
+    return !error && data.session?.access_token === expectedSession.access_token;
   }
 
   /**
@@ -217,11 +295,17 @@ export function AuthProvider({ children }) {
     return { data, error };
   }
 
-  async function signOut() {
-    if (!supabase) return;
-    await supabase.auth.signOut();
+  async function signOut(expectedSession = null) {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    if (expectedSession && !(await isCurrentSession(expectedSession))) {
+      return { error: null, stale: true };
+    }
+    const { error } = await supabase.auth.signOut();
+    if (error) return { error };
+    clearAuthReturnPath();
     clearAuthState();
     setAuthNotice(null);
+    return { error: null };
   }
 
   async function refreshSession() {
@@ -251,12 +335,18 @@ export function AuthProvider({ children }) {
     staffAssignments,
     authNotice,
     signIn,
+    requestPasswordReset,
+    updatePassword,
+    updateEmail,
+    sendReauthenticationCode,
+    isCurrentSession,
     signUpStudent,
     signOut,
     refreshSession,
     refreshProfile,
     changeAppLanguage,
-    toggleSoundPreference
+    setSoundPreference,
+    setAlertPreferences
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

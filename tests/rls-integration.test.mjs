@@ -22,8 +22,8 @@ function makeAnonClient() {
 }
 
 test(
-  'Live RLS verification: unauthenticated, student, shopkeeper (own/other shop), kitchen_staff, super_admin, self-promotion, and sign-out',
-  { skip: !HAS_LIVE_ENV ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with 0001-0004 pushed' : false },
+  'Live RLS verification: unauthenticated, student, paid/unpaid orders, shopkeeper shop scope, kitchen_staff, super_admin, self-promotion, and sign-out',
+  { skip: !HAS_LIVE_ENV ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with current migrations including 202612070001 pushed' : false },
   async () => {
     const admin = createClient(URL, SERVICE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false }
@@ -130,6 +130,48 @@ test(
         .select('id')
         .single();
 
+      const { data: orderS1Unpaid } = await admin
+        .from('orders')
+        .insert({
+          order_number: `ORD-UNPAID-${runId}`,
+          shop_id: shop1.id,
+          student_id: studentA.id,
+          status: 'PENDING_PAYMENT',
+          payment_status: 'UNPAID',
+          subtotal_paise: 3000,
+          total_paise: 3000
+        })
+        .select('id')
+        .single();
+
+      const { data: otherShopItem } = await admin
+        .from('food_items')
+        .insert({
+          shop_id: shop2.id,
+          name_en: 'Private stock item',
+          name_hi: 'निजी स्टॉक आइटम',
+          price_paise: 2500,
+          track_inventory: true
+        })
+        .select('id')
+        .single();
+      await admin.from('inventory').insert({
+        food_item_id: otherShopItem.id,
+        stock_quantity: 40,
+        reserved_quantity: 3,
+        low_stock_threshold: 5
+      });
+
+      await admin.from('payments').insert({
+        order_id: orderS1Unpaid.id,
+        provider: 'CASHFREE',
+        provider_order_id: `cf_unpaid_${runId}`,
+        amount_paise: 3000,
+        currency: 'INR',
+        status: 'INITIATED',
+        idempotency_key: `init_unpaid_${runId}`
+      });
+
       await admin.from('orders').insert({
         order_number: `ORD-3-${runId}`,
         shop_id: shop2.id,
@@ -150,8 +192,14 @@ test(
       // B. Student restrictions & self-promotion denial
       const studentClient = await signInClient(studentA.email, studentA.password);
       const studentOrders = await studentClient.from('orders').select('id');
-      assert.equal(studentOrders.data.length, 1);
-      assert.equal(studentOrders.data[0].id, orderS1New.id);
+      assert.equal(studentOrders.data.length, 2);
+      assert.ok(studentOrders.data.some((o) => o.id === orderS1New.id));
+      assert.ok(studentOrders.data.some((o) => o.id === orderS1Unpaid.id));
+      const studentUnpaidPayment = await studentClient
+        .from('payments')
+        .select('id, status')
+        .eq('order_id', orderS1Unpaid.id);
+      assert.equal(studentUnpaidPayment.data.length, 1);
 
       const selfPromote = await studentClient
         .from('users')
@@ -172,6 +220,16 @@ test(
       const skOrders = await skClient.from('orders').select('id, shop_id');
       assert.equal(skOrders.data.length, 2);
       assert.ok(skOrders.data.every((o) => o.shop_id === shop1.id));
+      assert.ok(skOrders.data.every((o) => o.id !== orderS1Unpaid.id));
+      const skUnpaidDetail = await skClient.from('orders').select('id').eq('id', orderS1Unpaid.id).maybeSingle();
+      assert.equal(skUnpaidDetail.data, null);
+      const skUnpaidPayment = await skClient.from('payments').select('id').eq('order_id', orderS1Unpaid.id);
+      assert.equal(skUnpaidPayment.data.length, 0);
+      const skOtherShopInventory = await skClient
+        .from('inventory')
+        .select('stock_quantity')
+        .eq('food_item_id', otherShopItem.id);
+      assert.equal(skOtherShopInventory.data.length, 0);
 
       const skWriteOwnItem = await skClient
         .from('food_items')
@@ -212,6 +270,9 @@ test(
       assert.ok(afterSignOut.error);
     } finally {
       for (const sid of createdShopIds) {
+        const orderIds = (await admin.from('orders').select('id').eq('shop_id', sid)).data?.map((o) => o.id) || [];
+        await admin.from('refunds').delete().in('order_id', orderIds);
+        await admin.from('payments').delete().in('order_id', orderIds);
         await admin.from('orders').delete().eq('shop_id', sid);
         await admin.from('food_items').delete().eq('shop_id', sid);
         await admin.from('shop_staff').delete().eq('shop_id', sid);

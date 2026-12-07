@@ -22,16 +22,26 @@ export function computeCartTotals(items = [], serviceChargePaise = 0) {
   };
 }
 
-export function addCartItem(cart, item) {
+export function addCartItem(cart, item, maxQuantity = Number.POSITIVE_INFINITY) {
+  const maximum = Number.isFinite(maxQuantity) ? Math.max(0, Math.trunc(maxQuantity)) : Number.POSITIVE_INFINITY;
   const existing = cart.items.find((entry) => entry.id === item.id);
   if (existing) {
+    if (existing.quantity >= maximum) return cart;
     return {
       ...cart,
-      items: cart.items.map((entry) =>
-        entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry
-      )
+      items: cart.items.map((entry) => {
+        if (entry.id !== item.id) return entry;
+        const unlimitedEntry = { ...entry };
+        delete unlimitedEntry.max_quantity;
+        return {
+          ...(Number.isFinite(maximum) ? entry : unlimitedEntry),
+          quantity: entry.quantity + 1,
+          ...(Number.isFinite(maximum) ? { max_quantity: maximum } : {})
+        };
+      })
     };
   }
+  if (maximum < 1) return cart;
   return {
     shopId: item.shop_id,
     items: [
@@ -43,20 +53,37 @@ export function addCartItem(cart, item) {
         name_hi: item.name_hi,
         price_paise: item.price_paise,
         image_url: item.image_url || null,
-        quantity: 1
+        quantity: 1,
+        ...(Number.isFinite(maximum) ? { max_quantity: maximum } : {})
       }
     ]
   };
 }
 
-export function updateCartItemQty(cart, itemId, nextQty) {
-  const qty = Math.trunc(Number(nextQty) || 0);
+export function updateCartItemQty(cart, itemId, nextQty, maxQuantity) {
+  const existing = cart.items.find((entry) => entry.id === itemId);
+  const storedMaximum = Number.isFinite(existing?.max_quantity) ? existing.max_quantity : Number.POSITIVE_INFINITY;
+  const maximum = maxQuantity === Number.POSITIVE_INFINITY
+    ? Number.POSITIVE_INFINITY
+    : Number.isFinite(maxQuantity)
+      ? Math.max(0, Math.trunc(maxQuantity))
+      : storedMaximum;
+  const qty = Math.min(Math.max(0, Math.trunc(Number(nextQty) || 0)), maximum);
   if (qty <= 0) {
     return removeCartItem(cart, itemId);
   }
   return {
     ...cart,
-    items: cart.items.map((entry) => (entry.id === itemId ? { ...entry, quantity: qty } : entry))
+    items: cart.items.map((entry) => {
+      if (entry.id !== itemId) return entry;
+      const unlimitedEntry = { ...entry };
+      delete unlimitedEntry.max_quantity;
+      return {
+        ...(Number.isFinite(maximum) ? entry : unlimitedEntry),
+        quantity: qty,
+        ...(Number.isFinite(maximum) ? { max_quantity: maximum } : {})
+      };
+    })
   };
 }
 

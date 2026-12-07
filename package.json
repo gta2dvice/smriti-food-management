@@ -8,7 +8,7 @@
     "build": "npm --prefix frontend run build",
     "preview": "npm --prefix frontend run preview",
     "lint": "npm --prefix frontend run lint",
-    "test": "node --test tests/module1-structure.test.mjs tests/module2-rbac-unit.test.mjs tests/module4-menu-unit.test.mjs tests/module5-orders-cashfree-unit.test.mjs tests/module6-qr-unit.test.mjs",
+    "test": "node --test tests/module1-structure.test.mjs tests/module2-rbac-unit.test.mjs tests/module4-menu-unit.test.mjs tests/module5-orders-cashfree-unit.test.mjs tests/module6-qr-unit.test.mjs tests/module7-tracking-ratings-unit.test.mjs tests/module8-order-token-unit.test.mjs tests/module9-account-management.test.mjs tests/shopkeeper-portal-unit.test.mjs frontend/src/lib/shopkeeperOperations.test.mjs frontend/src/lib/orderToken.test.mjs frontend/src/lib/theme.test.mjs frontend/src/lib/accountManagement.test.mjs frontend/src/lib/studentOrderViews.test.mjs",
     "test:rls": "node --test tests/rls-integration.test.mjs tests/module4-menu-integration.test.mjs tests/module5-orders-integration.test.mjs tests/module6-qr-integration.test.mjs",
     "test:frontend": "npm --prefix frontend run test",
     "db:push": "npx supabase db push",

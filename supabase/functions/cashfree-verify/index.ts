@@ -16,6 +16,10 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { adminClient, callerId, role } = await requireAuthenticatedUser(req);
+    if (role !== 'SUPER_ADMIN' && role !== 'STUDENT') {
+      return jsonResponse({ error: 'FORBIDDEN', message: 'Not authorised to verify student orders.' }, 403);
+    }
+
     const body = await req.json().catch(() => null);
     const orderId = body?.order_id;
 
@@ -33,34 +37,21 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'ORDER_NOT_FOUND', message: 'Order not found.' }, 404);
     }
 
-    // Verify caller owns the order, is authorised shopkeeper, or is super_admin
-    let authorized = role === 'SUPER_ADMIN' || order.student_id === callerId;
-    if (!authorized && role === 'SHOPKEEPER') {
-      const { data: staff } = await adminClient
-        .from('shop_staff')
-        .select('id')
-        .eq('user_id', callerId)
-        .eq('shop_id', order.shop_id)
-        .eq('staff_role', 'SHOPKEEPER')
-        .eq('is_authorized', true)
-        .maybeSingle();
-      authorized = Boolean(staff);
-    }
-
-    if (!authorized) {
+    // Students may verify only their own checkout; Super Admins may support any order.
+    if (role === 'STUDENT' && order.student_id !== callerId) {
       return jsonResponse({ error: 'FORBIDDEN', message: 'Not authorised for this order.' }, 403);
     }
 
     const { data: payment } = await adminClient
       .from('payments')
-      .select('*')
+      .select('id, provider_order_id, amount_paise')
       .eq('order_id', order.id)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
     if (!payment) {
-      return jsonResponse({ order, payment: null }, 200);
+      return jsonResponse({ order_status: order.status, payment_status: order.payment_status }, 200);
     }
 
     const cfClientId = Deno.env.get('CASHFREE_APP_ID');
@@ -68,7 +59,7 @@ Deno.serve(async (req: Request) => {
     const cfMode = Deno.env.get('CASHFREE_ENV') || 'sandbox';
 
     if (!cfClientId || !cfClientSecret) {
-      return jsonResponse({ order, payment, note: 'Gateway credentials absent' }, 200);
+      return jsonResponse({ order_status: order.status, payment_status: order.payment_status }, 200);
     }
 
     // Query Cashfree server-to-server for authoritative payment records
@@ -95,7 +86,7 @@ Deno.serve(async (req: Request) => {
 
       if (outcome !== 'PENDING') {
         const cfPaymentId = latestTxn.cf_payment_id ? String(latestTxn.cf_payment_id) : '';
-        await adminClient.rpc('process_payment_event', {
+        const { error: processError } = await adminClient.rpc('process_payment_event', {
           p_provider_order_id: payment.provider_order_id,
           p_provider_payment_id: cfPaymentId,
           p_event_key: `verify:${payment.provider_order_id}:${cfStatus}:${cfPaymentId}`,
@@ -105,16 +96,19 @@ Deno.serve(async (req: Request) => {
           p_currency: String(latestTxn.payment_currency || 'INR'),
           p_raw_payload: latestTxn
         });
+        if (processError) {
+          return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'Unable to verify payment right now.' }, 500);
+        }
       }
     }
 
     const { data: freshOrder } = await adminClient
       .from('orders')
-      .select('*')
+      .select('status, payment_status')
       .eq('id', order.id)
       .single();
 
-    return jsonResponse({ order: freshOrder, payment_status: freshOrder?.payment_status }, 200);
+    return jsonResponse({ order_status: freshOrder?.status, payment_status: freshOrder?.payment_status }, 200);
   } catch (err) {
     if (err instanceof HttpAuthError) {
       return jsonResponse({ error: err.code, message: err.message }, err.status);

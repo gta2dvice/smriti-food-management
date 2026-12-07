@@ -37,22 +37,25 @@ export function CartProvider({ children }) {
   }, [cart]);
 
   const addItem = useCallback(
-    (item, confirmSwitchShop) => {
+    (item, confirmSwitchShop, maxQuantity = Number.POSITIVE_INFINITY) => {
+      if (maxQuantity < 1) return false;
+      const existing = cart.items.find((entry) => entry.id === item.id);
+      if (cart.shopId === item.shop_id && existing?.quantity >= maxQuantity) return false;
       if (cart.shopId && cart.shopId !== item.shop_id && cart.items.length > 0) {
         if (!confirmSwitchShop || !confirmSwitchShop()) {
           return false;
         }
-        setCart(addCartItem(EMPTY_CART, item));
+        setCart(addCartItem(EMPTY_CART, item, maxQuantity));
         return true;
       }
-      setCart((prev) => addCartItem(prev, item));
+      setCart((prev) => addCartItem(prev, item, maxQuantity));
       return true;
     },
-    [cart.items.length, cart.shopId]
+    [cart.items, cart.shopId]
   );
 
-  const updateQuantity = useCallback((itemId, nextQty) => {
-    setCart((prev) => updateCartItemQty(prev, itemId, nextQty));
+  const updateQuantity = useCallback((itemId, nextQty, maxQuantity) => {
+    setCart((prev) => updateCartItemQty(prev, itemId, nextQty, maxQuantity));
   }, []);
 
   const removeItem = useCallback((itemId) => {

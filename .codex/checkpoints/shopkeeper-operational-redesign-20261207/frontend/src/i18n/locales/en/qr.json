@@ -1,0 +1,34 @@
+{
+  "student": {
+    "showQrBtn": "Show Pickup QR",
+    "hideQrBtn": "Hide QR",
+    "loadingQr": "Loading secure pickup QR...",
+    "instruction": "Show this QR code at the counter to collect your order.",
+    "expiresAt": "Valid until",
+    "loadError": "Could not load pickup QR. Please check your connection and try again."
+  },
+  "scanner": {
+    "title": "Scan Pickup QR",
+    "subtitle": "Scan the student's QR code to verify order details before handover.",
+    "startCamera": "Start Camera Scanner",
+    "stopCamera": "Stop Camera",
+    "manualLabel": "Or enter / paste QR payload manually",
+    "manualPlaceholder": "smriti:v1....",
+    "verifyBtn": "Verify QR",
+    "verifying": "Verifying with server...",
+    "confirmHandoverBtn": "Confirm Handover",
+    "confirming": "Confirming handover...",
+    "scanNextBtn": "Scan Next Order",
+    "offlineWarning": "Internet connection required to verify and confirm food pickup. Offline verification is disabled.",
+    "cameraError": "Camera unavailable or permission denied. Check browser permissions or paste QR manually.",
+    "verifiedTitle": "Order Verified",
+    "alreadyCollectedTitle": "Already Collected",
+    "alreadyCollectedMsg": "This pickup QR has already been used to collect the order.",
+    "collectedAt": "Collected at",
+    "verifiedBy": "Verified by",
+    "completedTitle": "Handover Confirmed",
+    "completedMsg": "Order has been marked Completed and the QR token is now permanently used.",
+    "ineligibleTitle": "Invalid or Ineligible QR",
+    "ineligibleMsg": "This QR code is invalid, expired, cancelled, or belongs to another shop."
+  }
+}

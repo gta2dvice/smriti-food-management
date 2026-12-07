@@ -59,14 +59,22 @@
     "updateStockBtn": "स्टॉक अपडेट करें",
     "empty": "अभी कोई मेनू आइटम नहीं जोड़ा गया है। शुरू करने के लिए '+ नया खाना जोड़ें' दबाएं।",
     "tapToToggle": "उपलब्धता तुरंत बदलने के लिए बटन दबाएं",
+    "markAvailable": "उपलब्ध करें",
+    "markUnavailable": "बिक गया चिह्नित करें",
+    "cannotEnableOutOfStock": "उपलब्ध करने से पहले स्टॉक जोड़ें।",
     "stockZeroNote": "ट्रैक किया गया स्टॉक 0 है — आइटम अपने-आप 'उपलब्ध नहीं' हो गया है।"
   },
   "student": {
     "allCategories": "सभी आइटम",
+    "availabilitySearch": "खाने का नाम खोजें...",
+    "availabilityAllCategories": "सभी श्रेणियां",
     "searchPlaceholder": "खाना खोजें...",
     "availableTag": "उपलब्ध",
     "unavailableTag": "अभी उपलब्ध नहीं",
+    "stockRemaining": "{{count}} उपलब्ध",
     "noItems": "इस श्रेणी में अभी कोई आइटम उपलब्ध नहीं है।",
+    "imageUnavailable": "तस्वीर उपलब्ध नहीं है",
+    "foodPlaceholder": "खाने का आइटम",
     "orderingPendingNote": "मेनू लाइव है। कार्ट, Cashfree भुगतान और पिकअप QR ऑर्डरिंग मॉड्यूल 5 और 6 में सक्रिय होंगे।"
   }
 }

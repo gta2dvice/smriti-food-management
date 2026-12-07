@@ -104,3 +104,28 @@ test('202612030008_qr_pickup.sql enforces CSPRNG nonces, atomic FOR UPDATE hando
   assert.match(scannerUi, /if \(!isOnline/);
   assert.match(scannerUi, /qr:scanner\.offlineWarning/);
 });
+
+test('order-specific QR confirmation checks the selected order inside the locked handover transaction', () => {
+  const migration = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612070004_atomic_order_specific_qr_pickup.sql'),
+    'utf8'
+  );
+  const confirmFunction = migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION public.confirm_pickup_qr_for_order'));
+  const mismatchCheck = confirmFunction.indexOf("v_order.id <> p_expected_order_id");
+  const existingConfirmation = confirmFunction.indexOf('RETURN public.confirm_pickup_qr(');
+  assert.ok(mismatchCheck > 0 && mismatchCheck < existingConfirmation);
+  assert.match(confirmFunction, /SELECT \* INTO v_token[\s\S]*?FOR UPDATE/);
+  assert.match(confirmFunction, /SELECT \* INTO v_order[\s\S]*?FOR UPDATE/);
+  assert.match(confirmFunction, /outcome', 'MISMATCH', 'code', 'QR_ORDER_MISMATCH'/);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.confirm_pickup_qr_for_order\(TEXT, UUID, UUID, UUID\) FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.confirm_pickup_qr_for_order\(TEXT, UUID, UUID, UUID\) TO service_role/);
+
+  const edgeFunction = fs.readFileSync(path.join(ROOT, 'supabase/functions/qr-confirm/index.ts'), 'utf8');
+  const verifyFunction = fs.readFileSync(path.join(ROOT, 'supabase/functions/qr-verify/index.ts'), 'utf8');
+  const frontendService = fs.readFileSync(path.join(ROOT, 'frontend/src/services/qrService.js'), 'utf8');
+  assert.match(edgeFunction, /expected_order_id/);
+  assert.match(edgeFunction, /p_expected_order_id = expectedOrderId/);
+  assert.match(edgeFunction, /expectedOrderId \? 'confirm_pickup_qr_for_order' : 'confirm_pickup_qr'/);
+  assert.match(verifyFunction, /qrRow\.order_id !== expectedOrderId/);
+  assert.match(frontendService, /expected_order_id: expectedOrderId/);
+});

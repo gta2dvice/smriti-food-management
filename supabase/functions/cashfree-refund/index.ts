@@ -53,7 +53,7 @@ Deno.serve(async (req: Request) => {
     // Lock / claim only PENDING_INITIATION or FAILED refund rows to prevent double-refunding
     const { data: refundRow } = await adminClient
       .from('refunds')
-      .select('*, payments(provider_order_id)')
+      .select('id, order_id, refund_idempotency_key, amount_paise, reason, status, payments(provider_order_id)')
       .eq('order_id', order.id)
       .maybeSingle();
 
@@ -62,7 +62,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (refundRow.status === 'SUCCESS' || refundRow.status === 'PROCESSING') {
-      return jsonResponse({ ok: true, refund: refundRow, duplicate: true }, 200);
+      return jsonResponse({ ok: true, refund: safeRefundSummary(refundRow), duplicate: true }, 200);
     }
 
     // Atomically mark PROCESSING before hitting gateway
@@ -71,7 +71,7 @@ Deno.serve(async (req: Request) => {
       .update({ status: 'PROCESSING' })
       .eq('id', refundRow.id)
       .in('status', ['PENDING_INITIATION', 'FAILED'])
-      .select('*')
+      .select('id, order_id, amount_paise, status, created_at, settled_at')
       .maybeSingle();
 
     if (!claimed) {
@@ -116,7 +116,7 @@ Deno.serve(async (req: Request) => {
         p_refund_status: 'FAILED',
         p_raw_payload: cfJson
       });
-      return jsonResponse({ error: 'CASHFREE_REFUND_FAILED', message: cfJson?.message || 'Refund failed.' }, 502);
+      return jsonResponse({ error: 'CASHFREE_REFUND_FAILED', message: 'Refund could not be started. Please try again.' }, 502);
     }
 
     const mappedStatus = cfJson.refund_status === 'SUCCESS' ? 'SUCCESS' : 'PROCESSING';
@@ -127,7 +127,7 @@ Deno.serve(async (req: Request) => {
       p_raw_payload: cfJson
     });
 
-    return jsonResponse({ ok: true, refund: updatedRefund }, 200);
+    return jsonResponse({ ok: true, refund: safeRefundSummary(updatedRefund) }, 200);
   } catch (err) {
     if (err instanceof HttpAuthError) {
       return jsonResponse({ error: err.code, message: err.message }, err.status);
@@ -135,3 +135,15 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'INTERNAL_ERROR', message: 'Unexpected server error.' }, 500);
   }
 });
+
+function safeRefundSummary(refund: Record<string, unknown> | null) {
+  if (!refund) return null;
+  return {
+    id: refund.id,
+    order_id: refund.order_id,
+    status: refund.status,
+    amount_paise: refund.amount_paise,
+    created_at: refund.created_at,
+    settled_at: refund.settled_at
+  };
+}

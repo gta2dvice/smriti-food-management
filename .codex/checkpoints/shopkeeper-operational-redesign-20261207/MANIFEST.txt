@@ -1,0 +1,21 @@
+Smriti shopkeeper operational redesign checkpoint
+Created before implementation edits on 2026-12-07.
+Existing files copied with paths preserved:
+frontend/src/App.jsx
+frontend/src/pages/shopkeeper/ShopkeeperLayout.jsx
+frontend/src/pages/shopkeeper/ShopkeeperPages.jsx
+frontend/src/pages/shopkeeper/ShopkeeperQrScanPage.jsx
+frontend/src/services/qrService.js
+frontend/src/i18n/locales/en/shopkeeper.json
+frontend/src/i18n/locales/hi/shopkeeper.json
+frontend/src/i18n/locales/en/qr.json
+frontend/src/i18n/locales/hi/qr.json
+supabase/functions/qr-confirm/index.ts
+supabase/functions/qr-verify/index.ts
+supabase/migrations/202612030008_qr_pickup.sql
+package.json
+Planned new files (recorded as absent at checkpoint time):
+frontend/src/pages/shopkeeper/ShopkeeperProfilePage.jsx
+frontend/src/lib/shopkeeperOperations.js
+frontend/src/lib/shopkeeperOperations.test.mjs
+supabase/migrations/202612070004_atomic_order_specific_qr_pickup.sql

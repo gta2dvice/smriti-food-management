@@ -200,6 +200,39 @@ export async function fetchStudentMenu() {
   };
 }
 
+/** Public menu fields only; availability is derived without returning stock counts. */
+export async function fetchPublicMenu() {
+  if (!supabase) return { shops: [], categories: [], items: [], error: new Error('Supabase is not configured.') };
+
+  try {
+    const { data, error } = await supabase.rpc('get_public_menu');
+    if (error) {
+      console.error('[public-menu] Supabase RPC failed', {
+        code: error.code || 'UNKNOWN'
+      });
+      return { shops: [], categories: [], items: [], error };
+    }
+
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      const responseError = new Error('get_public_menu returned an unexpected response shape.');
+      console.error('[public-menu] Invalid RPC response');
+      return { shops: [], categories: [], items: [], error: responseError };
+    }
+
+    return {
+      shops: Array.isArray(data.shops) ? data.shops : [],
+      categories: Array.isArray(data.categories) ? data.categories : [],
+      items: Array.isArray(data.items) ? data.items : [],
+      error: null
+    };
+  } catch (error) {
+    console.error('[public-menu] Request threw before returning a Supabase response', {
+      name: error?.name || 'UnknownError'
+    });
+    return { shops: [], categories: [], items: [], error };
+  }
+}
+
 export function subscribeToMenuUpdates(channelName, shopId, onMenuChanged) {
   if (!supabase) return () => {};
 

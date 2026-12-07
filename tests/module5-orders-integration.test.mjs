@@ -16,7 +16,7 @@ test(
   'Live Module 5: server pricing, concurrent checkout oversell prevention, transitions, duplicate webhook idempotency, delayed payment refund, and daily summary',
   {
     skip: !HAS_LIVE_ENV
-      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with 0001-0007 pushed'
+      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with current migrations including 202612070001 pushed'
       : false
   },
   async () => {
@@ -76,6 +76,55 @@ test(
       const st1 = await makeUser('st1', 'STUDENT');
       const st2 = await makeUser('st2', 'STUDENT');
 
+      // Unpaid attempts remain visible to their student, but not to shop staff.
+      const { data: unpaidOrder } = await admin
+        .from('orders')
+        .insert({
+          order_number: `ORD-UNPAID-${runId}`,
+          shop_id: s1.id,
+          student_id: st1.id,
+          status: 'PENDING_PAYMENT',
+          payment_status: 'UNPAID',
+          subtotal_paise: 1000,
+          total_paise: 1000
+        })
+        .select('id')
+        .single();
+      const { data: unpaidAcceptedOrder } = await admin
+        .from('orders')
+        .insert({
+          order_number: `ORD-UNPAID-ACCEPTED-${runId}`,
+          shop_id: s1.id,
+          student_id: st1.id,
+          status: 'ACCEPTED',
+          payment_status: 'UNPAID',
+          subtotal_paise: 1000,
+          total_paise: 1000
+        })
+        .select('id')
+        .single();
+      const { data: unpaidPreparingOrder } = await admin
+        .from('orders')
+        .insert({
+          order_number: `ORD-UNPAID-PREPARING-${runId}`,
+          shop_id: s1.id,
+          student_id: st1.id,
+          status: 'PREPARING',
+          payment_status: 'UNPAID',
+          subtotal_paise: 1000,
+          total_paise: 1000
+        })
+        .select('id')
+        .single();
+
+      const studentUnpaidOrders = await st1.client.from('orders').select('id').eq('id', unpaidOrder.id);
+      assert.equal(studentUnpaidOrders.data.length, 1);
+      const shopkeeperUnpaidOrders = await sk1.client.from('orders').select('id').eq('id', unpaidOrder.id);
+      assert.equal(shopkeeperUnpaidOrders.data.length, 0);
+      assert.ok((await sk1.client.rpc('accept_order', { p_order_id: unpaidOrder.id })).error);
+      assert.ok((await sk1.client.rpc('mark_order_preparing', { p_order_id: unpaidAcceptedOrder.id })).error);
+      assert.ok((await sk1.client.rpc('mark_order_ready', { p_order_id: unpaidPreparingOrder.id })).error);
+
       const { data: itemData } = await sk1.client.rpc('upsert_food_item_with_inventory', {
         p_shop_id: s1.id,
         p_category_id: null,
@@ -112,6 +161,8 @@ test(
 
       const order = successes[0].data.order;
       assert.equal(order.total_paise, 8000);
+      const beforeVerification = await sk1.client.from('orders').select('id').eq('id', order.id).maybeSingle();
+      assert.equal(beforeVerification.data, null);
 
       // 2. Payment webhook promotion + duplicate idempotency
       const providerOrderId = `cf_${order.id.replace(/-/g, '')}`;
@@ -136,6 +187,9 @@ test(
         p_raw_payload: {}
       });
       assert.equal(payRes1.data.order_status, 'NEW');
+      const afterVerification = await sk1.client.from('orders').select('id, payment_status').eq('id', order.id).maybeSingle();
+      assert.equal(afterVerification.data.id, order.id);
+      assert.equal(afterVerification.data.payment_status, 'PAID');
 
       const payResDup = await admin.rpc('process_payment_event', {
         p_provider_order_id: providerOrderId,
@@ -169,6 +223,8 @@ test(
       const summaryRes = await sk1.client.rpc('get_daily_summary', { p_shop_id: s1.id });
       assert.equal(summaryRes.data.gross_order_value_paise, 8000);
       assert.equal(summaryRes.data.net_collected_paise, 8000);
+      assert.equal(summaryRes.data.total_orders, 1);
+      assert.equal(summaryRes.data.pending_payment_orders, 0);
     } finally {
       for (const sid of shopIds) {
         await admin.from('refunds').delete().in('order_id', (await admin.from('orders').select('id').eq('shop_id', sid)).data?.map((o) => o.id) || []);

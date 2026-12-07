@@ -5,7 +5,7 @@ import path from 'node:path';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from './formatters.js';
 
 const LOCALES_DIR = path.resolve(import.meta.dirname, 'locales');
-const NAMESPACES = ['common', 'onboarding', 'auth', 'shopkeeper', 'student', 'errors', 'menu', 'orders', 'qr'];
+const NAMESPACES = ['common', 'auth', 'shopkeeper', 'student', 'errors', 'menu', 'orders', 'qr', 'feedback'];
 
 function flattenKeys(obj, prefix = '') {
   const keys = [];

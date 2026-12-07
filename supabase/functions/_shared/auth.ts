@@ -59,9 +59,7 @@ export async function requireAuthenticatedUser(req: Request): Promise<VerifiedUs
 
   if (profileErr) {
     console.error('Authenticated profile lookup failed', {
-      code: profileErr.code,
-      message: profileErr.message,
-      details: profileErr.details
+      code: profileErr.code || 'UNKNOWN'
     });
     throw new HttpAuthError(500, 'PROFILE_LOOKUP_FAILED', 'Unable to verify caller account status.');
   }

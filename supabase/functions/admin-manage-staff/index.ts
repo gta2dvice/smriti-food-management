@@ -5,8 +5,7 @@ import { validateAdminStaffPayload } from './validation.mjs';
 function logOperationFailure(operation: string, error: { code?: string; message?: string } | null) {
   console.error('admin-manage-staff operation failed', {
     operation,
-    code: error?.code || 'UNKNOWN',
-    message: error?.message || 'No database error message.'
+    code: error?.code || 'UNKNOWN'
   });
 }
 

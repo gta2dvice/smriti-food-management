@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluatePortalAccess, evaluateRouteAccess, mapAuthError, resolvePostAuthDestination, ROLES } from './roles.js';
+
+test('evaluateRouteAccess rejects unauthenticated and inactive users', () => {
+  assert.deepEqual(evaluateRouteAccess({ profile: null }), {
+    allowed: false,
+    reason: 'UNAUTHENTICATED'
+  });
+
+  assert.deepEqual(
+    evaluateRouteAccess({ profile: { role: ROLES.STUDENT, is_active: false } }),
+    { allowed: false, reason: 'ACCOUNT_INACTIVE' }
+  );
+});
+
+test('evaluateRouteAccess enforces allowedRoles', () => {
+  const student = { profile: { role: ROLES.STUDENT, is_active: true }, staffAssignments: [] };
+  assert.deepEqual(evaluateRouteAccess(student, { allowedRoles: [ROLES.SUPER_ADMIN] }), {
+    allowed: false,
+    reason: 'ROLE_FORBIDDEN'
+  });
+  assert.deepEqual(evaluateRouteAccess(student, { allowedRoles: [ROLES.STUDENT] }), {
+    allowed: true,
+    reason: null
+  });
+});
+
+test('portal sign-in authorization uses database-backed roles and shop assignments', () => {
+  assert.equal(evaluatePortalAccess({ profile: { role: ROLES.STUDENT, is_active: true } }, 'admin').allowed, false);
+  assert.equal(evaluatePortalAccess({ profile: { role: ROLES.SHOPKEEPER, is_active: true } }, 'admin').allowed, false);
+  assert.equal(evaluatePortalAccess({ profile: { role: ROLES.SUPER_ADMIN, is_active: true } }, 'admin').allowed, true);
+  assert.equal(evaluatePortalAccess({ profile: { role: ROLES.STUDENT, is_active: true } }, 'shopkeeper').allowed, false);
+  assert.equal(evaluatePortalAccess({
+    profile: { role: ROLES.SHOPKEEPER, is_active: true },
+    staffAssignments: [{ staff_role: ROLES.SHOPKEEPER, is_authorized: false }]
+  }, 'shopkeeper').reason, 'STAFF_NOT_AUTHORIZED');
+  assert.equal(evaluatePortalAccess({
+    profile: { role: ROLES.SHOPKEEPER, is_active: true },
+    staffAssignments: [{ staff_role: ROLES.SHOPKEEPER, is_authorized: true }]
+  }, 'shopkeeper').allowed, true);
+});
+
+test('administrative routes are exclusive to active SUPER_ADMIN accounts', () => {
+  const roles = [ROLES.STUDENT, ROLES.SHOPKEEPER, ROLES.KITCHEN_STAFF];
+  for (const role of roles) {
+    const account = { profile: { role, is_active: true }, staffAssignments: [] };
+    for (const route of ['/admin', '/admin/staff']) {
+      assert.deepEqual(evaluateRouteAccess(account, { allowedRoles: [ROLES.SUPER_ADMIN] }), {
+        allowed: false,
+        reason: 'ROLE_FORBIDDEN'
+      }, `${role} must not access ${route}`);
+    }
+  }
+
+  assert.deepEqual(
+    evaluateRouteAccess({ profile: { role: ROLES.SUPER_ADMIN, is_active: true } }, { allowedRoles: [ROLES.SUPER_ADMIN] }),
+    { allowed: true, reason: null }
+  );
+});
+
+test('evaluateRouteAccess blocks unauthorised shopkeeper/kitchen staff when requireAuthorizedStaff=true', () => {
+  const unauthShopkeeper = {
+    profile: { role: ROLES.SHOPKEEPER, is_active: true },
+    staffAssignments: [{ shop_id: 's1', staff_role: ROLES.SHOPKEEPER, is_authorized: false }]
+  };
+  assert.deepEqual(
+    evaluateRouteAccess(unauthShopkeeper, {
+      allowedRoles: [ROLES.SHOPKEEPER],
+      requireAuthorizedStaff: true
+    }),
+    { allowed: false, reason: 'STAFF_NOT_AUTHORIZED' }
+  );
+
+  const authShopkeeper = {
+    profile: { role: ROLES.SHOPKEEPER, is_active: true },
+    staffAssignments: [{ shop_id: 's1', staff_role: ROLES.SHOPKEEPER, is_authorized: true }]
+  };
+  assert.deepEqual(
+    evaluateRouteAccess(authShopkeeper, {
+      allowedRoles: [ROLES.SHOPKEEPER],
+      requireAuthorizedStaff: true
+    }),
+    { allowed: true, reason: null }
+  );
+});
+
+test('mapAuthError returns localized EN and HI messages without exposing raw internals', () => {
+  const enMsg = mapAuthError({ message: 'Invalid login credentials' }, 'en');
+  const hiMsg = mapAuthError({ message: 'Invalid login credentials' }, 'hi');
+  assert.match(enMsg, /Invalid email or password/);
+  assert.match(hiMsg, /ईमेल या पासवर्ड गलत/);
+});
+
+test('resolvePostAuthDestination routes to the canonical portals without granting roles', () => {
+  const studentProfile = { role: ROLES.STUDENT, is_active: true };
+  assert.equal(
+    resolvePostAuthDestination({ profile: studentProfile, staffAssignments: [], intendedRole: 'shopkeeper' }),
+    '/shopkeeper'
+  );
+  assert.equal(
+    resolvePostAuthDestination({ profile: studentProfile, staffAssignments: [], intendedRole: 'student' }),
+    '/'
+  );
+
+  const unauthShopkeeper = { role: ROLES.SHOPKEEPER, is_active: true };
+  assert.equal(
+    resolvePostAuthDestination({
+      profile: unauthShopkeeper,
+      staffAssignments: [{ shop_id: 's1', staff_role: ROLES.SHOPKEEPER, is_authorized: false }],
+      intendedRole: 'shopkeeper'
+    }),
+    '/shopkeeper'
+  );
+
+  const authShopkeeper = { role: ROLES.SHOPKEEPER, is_active: true };
+  assert.equal(
+    resolvePostAuthDestination({
+      profile: authShopkeeper,
+      staffAssignments: [{ shop_id: 's1', staff_role: ROLES.SHOPKEEPER, is_authorized: true }],
+      intendedRole: 'shopkeeper'
+    }),
+    '/shopkeeper'
+  );
+
+  const admin = { role: ROLES.SUPER_ADMIN, is_active: true };
+  assert.equal(
+    resolvePostAuthDestination({ profile: admin, staffAssignments: [], intendedRole: 'shopkeeper' }),
+    '/admin'
+  );
+  assert.equal(
+    resolvePostAuthDestination({ profile: { role: ROLES.STUDENT, is_active: true }, intendedRole: 'admin' }),
+    '/'
+  );
+  assert.equal(
+    resolvePostAuthDestination({ profile: admin, intendedRole: 'admin' }),
+    '/admin'
+  );
+});

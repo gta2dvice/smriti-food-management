@@ -1,0 +1,85 @@
+import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import { HttpAuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { computeTokenHash, parseRawQrString, verifySignedQrPayload } from '../_shared/qr.mjs';
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'METHOD_NOT_ALLOWED' }, 405);
+  }
+
+  try {
+    const { adminClient, callerId, role } = await requireAuthenticatedUser(req);
+    const body = await req.json().catch(() => null);
+    const rawQr = body?.raw_qr;
+    const shopId = body?.shop_id;
+
+    if (!rawQr || !shopId) {
+      return jsonResponse({ error: 'INVALID_REQUEST', message: 'raw_qr and shop_id are required.' }, 400);
+    }
+
+    if (role !== 'SHOPKEEPER' && role !== 'SUPER_ADMIN') {
+      return jsonResponse({ ok: false, outcome: 'FORBIDDEN', code: 'FORBIDDEN' }, 403);
+    }
+
+    const qrSecret = Deno.env.get('QR_SIGNING_SECRET');
+    if (!qrSecret) {
+      return jsonResponse({ error: 'QR_SIGNING_NOT_CONFIGURED' }, 503);
+    }
+
+    const parsed = parseRawQrString(rawQr);
+    if (!parsed.ok) {
+      return jsonResponse({ ok: false, outcome: 'INVALID', code: parsed.code }, 400);
+    }
+
+    const { data: qrRow } = await adminClient
+      .from('qr_tokens')
+      .select('id, order_id, nonce')
+      .eq('id', parsed.tokenId)
+      .maybeSingle();
+
+    if (!qrRow) {
+      return jsonResponse({ ok: false, outcome: 'INVALID', code: 'QR_INVALID' }, 404);
+    }
+
+    const sigCheck = await verifySignedQrPayload({
+      rawQr,
+      nonce: qrRow.nonce,
+      expectedOrderId: qrRow.order_id,
+      secret: qrSecret
+    });
+
+    if (!sigCheck.ok) {
+      return jsonResponse({ ok: false, outcome: 'INVALID', code: sigCheck.code }, 400);
+    }
+
+    const tokenHash = await computeTokenHash(qrRow.id, qrRow.nonce);
+    const { data: result, error: rpcErr } = await adminClient.rpc('confirm_pickup_qr', {
+      p_token_hash: tokenHash,
+      p_staff_id: callerId,
+      p_shop_id: shopId
+    });
+
+    if (rpcErr) {
+      return jsonResponse({ error: 'CONFIRM_FAILED', message: 'Pickup confirmation could not be completed.' }, 500);
+    }
+
+    const status =
+      result?.ok === true
+        ? 200
+        : result?.outcome === 'ALREADY_COLLECTED'
+          ? 409
+          : result?.outcome === 'FORBIDDEN' || result?.outcome === 'WRONG_SHOP'
+            ? 403
+            : 400;
+
+    return jsonResponse(result, status);
+  } catch (err) {
+    if (err instanceof HttpAuthError) {
+      return jsonResponse({ error: err.code, message: err.message }, err.status);
+    }
+    return jsonResponse({ error: 'INTERNAL_ERROR' }, 500);
+  }
+});

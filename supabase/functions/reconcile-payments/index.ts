@@ -23,7 +23,7 @@ Deno.serve(async (req: Request) => {
       adminClient = createServiceClient();
     } else {
       const ctx = await requireAuthenticatedUser(req);
-      if (ctx.role !== 'SUPER_ADMIN' && ctx.role !== 'SHOPKEEPER') {
+      if (ctx.role !== 'SUPER_ADMIN') {
         return jsonResponse({ error: 'FORBIDDEN' }, 403);
       }
       adminClient = ctx.adminClient;

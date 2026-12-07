@@ -1,0 +1,44 @@
+import { supabase } from '../lib/supabase.js';
+
+async function invokeQrFunction(fnName, body) {
+  if (!supabase) {
+    return { ok: false, outcome: 'OFFLINE', code: 'NOT_CONFIGURED' };
+  }
+
+  const { data, error } = await supabase.functions.invoke(fnName, { body });
+
+  if (!error) {
+    return data;
+  }
+
+  // Extract structured JSON payload from FunctionsHttpError (e.g. 409 ALREADY_COLLECTED, 403 WRONG_SHOP)
+  if (error?.context && typeof error.context.json === 'function') {
+    try {
+      const errJson = await error.context.json();
+      if (errJson && typeof errJson === 'object') {
+        return errJson;
+      }
+    } catch {
+      // Fall through to generic network/unknown error
+    }
+  }
+
+  return {
+    ok: false,
+    outcome: 'ERROR',
+    code: 'NETWORK_ERROR',
+    message: 'Network error. Please try again.'
+  };
+}
+
+export async function fetchOrderQrToken(orderId) {
+  return invokeQrFunction('qr-get-token', { order_id: orderId });
+}
+
+export async function verifyPickupQr(rawQr, shopId) {
+  return invokeQrFunction('qr-verify', { raw_qr: rawQr, shop_id: shopId });
+}
+
+export async function confirmPickupQr(rawQr, shopId) {
+  return invokeQrFunction('qr-confirm', { raw_qr: rawQr, shop_id: shopId });
+}

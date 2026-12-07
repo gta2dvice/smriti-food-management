@@ -137,3 +137,27 @@ test('0006 & 0007 migrations enforce DB price calculation, atomic inventory rese
   assert.match(refundFn, /\.in\('status', \['PENDING_INITIATION', 'FAILED'\]\)/);
   assert.match(refundFn, /'x-idempotency-key': refundRow\.refund_idempotency_key/);
 });
+
+test('paid-order security migration scopes staff reads and blocks unpaid operational transitions', () => {
+  const securitySql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612070001_paid_order_visibility_and_shopkeeper_security.sql'),
+    'utf8'
+  );
+
+  for (const tablePolicy of [
+    'orders_select_scoped',
+    'order_items_select_scoped',
+    'payments_select_scoped',
+    'refunds_select_scoped',
+    'order_events_select_scoped',
+    'pickup_records_select_scoped'
+  ]) {
+    assert.match(securitySql, new RegExp(`CREATE POLICY ${tablePolicy}[\\s\\S]*?payment_status IN`));
+  }
+
+  assert.match(securitySql, /CREATE POLICY inventory_select_scoped[\s\S]*?is_authorized_shop_staff\(fi\.shop_id\)/);
+  assert.match(securitySql, /CREATE OR REPLACE FUNCTION public\.mark_order_preparing[\s\S]*?PAYMENT_REQUIRED/);
+  assert.match(securitySql, /CREATE OR REPLACE FUNCTION public\.mark_order_ready[\s\S]*?PAYMENT_REQUIRED/);
+  assert.match(securitySql, /CREATE OR REPLACE FUNCTION public\.get_daily_summary[\s\S]*?pending_payment_orders', 0/);
+  assert.match(securitySql, /REFUND_ELIGIBLE'[\s\S]*?REFUND_PENDING'[\s\S]*?REFUNDED'/);
+});

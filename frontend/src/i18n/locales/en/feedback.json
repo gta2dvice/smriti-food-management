@@ -1,0 +1,22 @@
+{
+  "title": "Ratings and feedback",
+  "subtitle": "Review verified feedback left after completed orders. Showing the 200 most recent comments.",
+  "empty": "No ratings have been submitted yet.",
+  "loadError": "Ratings could not be loaded. Check your connection and retry.",
+  "collected": "Order collected successfully",
+  "prompt": "How was your experience?",
+  "ratingLabel": "Choose a star rating",
+  "starLabel": "Select {{count}} out of 5 stars",
+  "optionalFeedback": "Comments (optional)",
+  "submit": "Submit rating",
+  "submitting": "Submitting…",
+  "submitError": "Your rating could not be submitted. Please try again.",
+  "thanks": "Thanks for sharing your feedback.",
+  "average": "Average rating",
+  "ratingCount": "Ratings received",
+  "shop": "Shop",
+  "order": "Order",
+  "date": "Submitted",
+  "feedback": "Feedback",
+  "noFeedback": "No written feedback"
+}

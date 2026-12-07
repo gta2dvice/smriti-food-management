@@ -3,17 +3,23 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { ROLES, STAFF_ROLES } from '../lib/roles.js';
-import LanguageSwitcher from '../components/common/LanguageSwitcher.jsx';
+import { getLocalizedText } from '../i18n/localizedContent.js';
+import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
+import BackButton from '../components/common/BackButton.jsx';
 
 export default function AccountHomePage() {
-  const { t, i18n } = useTranslation(['auth', 'common', 'shopkeeper', 'student']);
+  const { t, i18n } = useTranslation(['auth', 'common', 'shopkeeper']);
   const { profile, staffAssignments, refreshSession, signOut } = useAuth();
   const [statusMsg, setStatusMsg] = useState('');
 
-  const isHi = i18n.language === 'hi';
   const hasAuthorizedShop = staffAssignments.some(
     (s) => s.is_authorized && s.staff_role === profile?.role
   );
+  const portalPath = profile?.role === ROLES.SUPER_ADMIN
+    ? '/admin'
+    : STAFF_ROLES.has(profile?.role)
+      ? '/shopkeeper'
+      : '/';
 
   async function handleRefresh() {
     setStatusMsg('');
@@ -26,34 +32,37 @@ export default function AccountHomePage() {
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-8">
       <div className="mx-auto max-w-2xl space-y-6">
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-start gap-3">
+            <BackButton to={portalPath} />
+            <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
               {t('common:appName')}
             </p>
             <h1 className="text-xl font-bold text-slate-900">{t('common:accountOverview')}</h1>
+            </div>
           </div>
-          <LanguageSwitcher />
+          <DisplayPreferences />
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
             <div className="rounded-lg bg-slate-50 p-3">
-              <dt className="text-xs text-slate-500">{t('auth:fullNameLabel')}</dt>
+              <dt className="text-sm text-slate-600">{t('auth:fullNameLabel')}</dt>
               <dd className="mt-1 font-semibold text-slate-900">{profile?.full_name || '—'}</dd>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">
-              <dt className="text-xs text-slate-500">{t('auth:emailLabel')}</dt>
+              <dt className="text-sm text-slate-600">{t('auth:emailLabel')}</dt>
               <dd className="mt-1 font-semibold text-slate-900">{profile?.email || '—'}</dd>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">
-              <dt className="text-xs text-slate-500">{t('common:appTagline')}</dt>
+              <dt className="text-sm text-slate-600">{t('common:appTagline')}</dt>
               <dd className="mt-1 font-semibold text-blue-800">
                 {t(`common:roles.${profile?.role}`, { defaultValue: profile?.role || '—' })}
               </dd>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">
-              <dt className="text-xs text-slate-500">{t('common:languageName')}</dt>
+              <dt className="text-sm text-slate-600">{t('common:languageName')}</dt>
               <dd className="mt-1 font-semibold text-slate-900">{t('common:languageName')}</dd>
             </div>
           </dl>
@@ -65,7 +74,7 @@ export default function AccountHomePage() {
                   key={row.id}
                   className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm"
                 >
-                  <span>{isHi ? row.shops?.name_hi : row.shops?.name_en}</span>
+                  <span>{getLocalizedText(row.shops, 'name_en', 'name_hi', i18n.language)}</span>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                       row.is_authorized
@@ -87,29 +96,16 @@ export default function AccountHomePage() {
           )}
 
           <div className="mt-5 flex flex-wrap gap-3">
-            {profile?.role === ROLES.STUDENT && (
-              <Link
-                to="/student/menu"
-                className="min-h-11 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
-              >
-                {t('auth:goToStudentPortal')}
-              </Link>
-            )}
             {STAFF_ROLES.has(profile?.role) && hasAuthorizedShop && (
               <Link
-                to="/shop"
+                to="/shopkeeper"
                 className="min-h-11 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
               >
                 {t('shopkeeper:title')}
               </Link>
             )}
             {profile?.role === ROLES.SUPER_ADMIN && (
-              <Link
-                to="/admin/staff"
-                className="min-h-11 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
-              >
-                {t('auth:openAdminStaff')}
-              </Link>
+              <Link to="/admin" className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900">Admin dashboard</Link>
             )}
             <button
               type="button"

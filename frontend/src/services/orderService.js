@@ -3,6 +3,23 @@ import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
 
 let cashfreeInstance = null;
 
+function sanitizedOrderDiagnostic(error) {
+  const sanitize = (value, limit = 240) => String(value || '')
+    .replace(/[\w.+-]+@[\w.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[redacted-id]')
+    .slice(0, limit);
+
+  return {
+    code: sanitize(error?.code || 'UNKNOWN', 80),
+    status: Number.isFinite(Number(error?.status ?? error?.statusCode))
+      ? Number(error?.status ?? error?.statusCode)
+      : null,
+    message: sanitize(error?.message),
+    details: sanitize(error?.details),
+    hint: sanitize(error?.hint, 160)
+  };
+}
+
 async function getCashfreeSdk() {
   if (!cashfreeInstance) {
     const mode = supabaseConfigStatus.cashfreeEnv === 'production' ? 'production' : 'sandbox';
@@ -69,26 +86,152 @@ export async function cancelStudentOrder(orderId, reason = 'Cancelled by student
 }
 
 export async function fetchStudentOrders(studentId) {
-  if (!supabase || !studentId) return { data: [], error: null };
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured') };
+  if (!studentId) return { data: null, error: new Error('Student account is unavailable') };
+
+  let result;
+  try {
+    result = await supabase
+      .from('orders')
+      .select('*, shops(name_en, name_hi), order_items(*), order_events(*)')
+      .eq('student_id', studentId)
+      .order('placed_at', { ascending: false });
+  } catch (error) {
+    console.error('[orders] Student order retrieval threw unexpectedly', sanitizedOrderDiagnostic(error));
+    return { data: null, error };
+  }
+
+  const { data, error } = result;
+
+  if (error) {
+    console.error('[orders] Student order retrieval failed', sanitizedOrderDiagnostic(error));
+    return { data: null, error };
+  }
+
+  const orders = data || [];
+  if (!orders.length) return { data: orders, error: null };
+
+  // Ratings are optional history metadata. A not-yet-deployed ratings migration must
+  // never make the primary, owner-scoped order history query fail.
+  const orderIds = orders.map((order) => order.id).filter(Boolean);
+  let ratingResult;
+  try {
+    ratingResult = await supabase
+      .from('order_ratings')
+      .select('id, order_id, rating, feedback, created_at')
+      .in('order_id', orderIds);
+  } catch (error) {
+    console.warn('[orders] Optional order ratings request threw', sanitizedOrderDiagnostic(error));
+    return {
+      data: orders.map((order) => ({ ...order, order_ratings: [] })),
+      error: null
+    };
+  }
+  const { data: ratings, error: ratingsError } = ratingResult;
+
+  if (ratingsError) {
+    console.warn('[orders] Optional order ratings unavailable', sanitizedOrderDiagnostic(ratingsError));
+    return {
+      data: orders.map((order) => ({ ...order, order_ratings: [] })),
+      error: null
+    };
+  }
+
+  const ratingsByOrder = new Map();
+  for (const rating of ratings || []) {
+    const existing = ratingsByOrder.get(rating.order_id) || [];
+    existing.push(rating);
+    ratingsByOrder.set(rating.order_id, existing);
+  }
+
+  return {
+    data: orders.map((order) => ({ ...order, order_ratings: ratingsByOrder.get(order.id) || [] })),
+    error: null
+  };
+}
+
+/** Returns only this student's active paid order IDs and aggregate queue counts. */
+export async function fetchMyOrderQueueEstimates() {
+  if (!supabase) return { data: [], error: null };
+  return supabase.rpc('get_my_order_queue_estimates');
+}
+
+/** Rating writes are constrained by the order_ratings RLS policy and unique order constraint. */
+export async function submitOrderRating({ orderId, rating, feedback }) {
+  if (!supabase) return { data: null, error: new Error('Unable to submit rating.') };
   return supabase
-    .from('orders')
-    .select(
-      '*, shops(name_en, name_hi), order_items(*), order_events(*)'
-    )
-    .eq('student_id', studentId)
-    .order('placed_at', { ascending: false });
+    .from('order_ratings')
+    .insert({ order_id: orderId, rating, feedback: feedback?.trim() || null })
+    .select('id, order_id, rating, feedback, created_at')
+    .single();
+}
+
+/** Admin-only RLS permits this page to view rating and feedback without student identity fields. */
+export async function fetchAdminRatings() {
+  if (!supabase) return { data: [], error: null };
+  return supabase
+    .from('order_ratings')
+    .select('id, rating, feedback, created_at, orders!inner(order_number, shop_id, shops(name_en, name_hi))')
+    .order('created_at', { ascending: false })
+    .limit(200);
+}
+
+/** Aggregate count and average over all verified completed-order ratings; Super Admin-only. */
+export async function fetchAdminRatingSummary() {
+  if (!supabase) return { data: null, error: null };
+  return supabase.rpc('get_admin_rating_summary');
+}
+
+/** Shopkeepers receive only aggregate ratings for an assigned shop. */
+export async function fetchShopRatingSummary(shopId) {
+  if (!supabase || !shopId) return { data: null, error: null };
+  return supabase.rpc('get_shop_rating_summary', { p_shop_id: shopId });
 }
 
 export async function fetchShopOrders(shopId) {
   if (!supabase || !shopId) return { data: [], error: null };
-  return supabase
-    .from('orders')
-    .select(
-      '*, order_items(*), order_events(*)'
-    )
-    .eq('shop_id', shopId)
-    .order('placed_at', { ascending: false })
-    .limit(200);
+  const pageSize = 200;
+  const selectOrderDetails = '*, order_items(*), order_events(*)';
+  const [recentResult, firstActivePage] = await Promise.all([
+    supabase
+      .from('orders')
+      .select(selectOrderDetails)
+      .eq('shop_id', shopId)
+      .in('payment_status', ['PAID', 'REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'])
+      .order('placed_at', { ascending: false })
+      .limit(pageSize),
+    supabase
+      .from('orders')
+      .select(selectOrderDetails)
+      .eq('shop_id', shopId)
+      .eq('payment_status', 'PAID')
+      .in('status', ['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'])
+      .order('placed_at', { ascending: true })
+      .range(0, pageSize - 1)
+  ]);
+
+  if (recentResult.error) return recentResult;
+  if (firstActivePage.error) return firstActivePage;
+
+  const activeOrders = [...(firstActivePage.data || [])];
+  for (let offset = pageSize; (firstActivePage.data || []).length === pageSize; offset += pageSize) {
+    const { data, error } = await supabase
+      .from('orders')
+      .select(selectOrderDetails)
+      .eq('shop_id', shopId)
+      .eq('payment_status', 'PAID')
+      .in('status', ['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'])
+      .order('placed_at', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) return { data: null, error };
+    activeOrders.push(...(data || []));
+    if ((data || []).length < pageSize) break;
+  }
+
+  const ordersById = new Map();
+  for (const order of [...(recentResult.data || []), ...activeOrders]) ordersById.set(order.id, order);
+  const data = [...ordersById.values()].sort((a, b) => Date.parse(b.placed_at) - Date.parse(a.placed_at));
+  return { data, error: null };
 }
 
 export async function acceptOrder(orderId) {
@@ -139,7 +282,8 @@ export function subscribeToOrdersRealtime({
   filter,
   onOrderEvent,
   onStatusChange,
-  onReconnectResync
+  onReconnectResync,
+  onNewOrder
 }) {
   if (!supabase) return () => {};
 
@@ -150,12 +294,10 @@ export function subscribeToOrdersRealtime({
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'orders', ...(filter ? { filter } : {}) },
-      (payload) => onOrderEvent?.(payload)
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'refunds' },
-      (payload) => onOrderEvent?.(payload)
+      (payload) => {
+        onOrderEvent?.(payload);
+        onNewOrder?.(payload);
+      }
     )
     .subscribe((status) => {
       onStatusChange?.(status);

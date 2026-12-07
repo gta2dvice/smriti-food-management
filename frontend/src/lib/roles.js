@@ -7,6 +7,14 @@ export const ROLES = Object.freeze({
 
 export const STAFF_ROLES = new Set([ROLES.SHOPKEEPER, ROLES.KITCHEN_STAFF]);
 
+const PORTAL_ACCESS_RULES = Object.freeze({
+  admin: { allowedRoles: [ROLES.SUPER_ADMIN] },
+  shopkeeper: {
+    allowedRoles: [ROLES.SHOPKEEPER, ROLES.KITCHEN_STAFF],
+    requireAuthorizedStaff: true
+  }
+});
+
 export const ROLE_LABELS = {
   en: {
     SUPER_ADMIN: 'Super Admin',
@@ -58,36 +66,47 @@ export function evaluateRouteAccess(authState, options = {}) {
   return { allowed: true, reason: null };
 }
 
+/** Applies the existing authoritative route rules when a user signs into a portal. */
+export function evaluatePortalAccess(authState, portal) {
+  const rules = PORTAL_ACCESS_RULES[portal];
+  if (!rules) return { allowed: false, reason: 'PORTAL_FORBIDDEN' };
+  return evaluateRouteAccess(authState, rules);
+}
+
 /**
- * Resolves the post-login / root route based strictly on authoritative DB profile & staff assignments.
- * Selecting "shopkeeper" during onboarding only guides intent and NEVER grants permissions.
+ * Resolves the post-login destination from the database-backed profile and staff assignments.
+ * Choosing a portal only selects its sign-in screen; it never grants a role or access.
  */
 export function resolvePostAuthDestination({ profile, staffAssignments = [], intendedRole = null }) {
   if (!profile || profile.is_active === false) {
-    return '/login';
+    return '/student/sign-in';
   }
 
   const hasAuthorizedShop = staffAssignments.some(
     (row) => row.is_authorized === true && row.staff_role === profile.role
   );
 
+  if (intendedRole === 'admin') {
+    return profile.role === ROLES.SUPER_ADMIN ? '/admin' : '/';
+  }
+
   if (intendedRole === 'shopkeeper') {
     if (profile.role === ROLES.SUPER_ADMIN) {
-      return '/app';
+      return '/admin';
     }
     if (STAFF_ROLES.has(profile.role) && hasAuthorizedShop) {
-      return '/shop';
+      return '/shopkeeper';
     }
-    return '/shop-access-denied';
+    return '/shopkeeper';
   }
 
   if (profile.role === ROLES.SUPER_ADMIN) {
-    return '/app';
+    return '/admin';
   }
   if (STAFF_ROLES.has(profile.role)) {
-    return hasAuthorizedShop ? '/shop' : '/shop-access-denied';
+    return hasAuthorizedShop ? '/shopkeeper' : '/shopkeeper';
   }
-  return '/student/menu';
+  return '/';
 }
 
 /**
@@ -102,10 +121,12 @@ export function mapAuthError(error, lang = 'en') {
       email_not_confirmed: 'Please verify your email address before signing in.',
       already_registered: 'An account with this email already exists.',
       weak_password: 'Password must be at least 8 characters long.',
+      reauth_required: 'For security, verify your identity before continuing.',
+      reauth_invalid: 'The verification code is invalid or expired. Request a new code and try again.',
       rate_limited: 'Too many attempts. Please wait a moment and try again.',
       network: 'Network error while reaching authentication service.',
       inactive: 'Your account has been deactivated. Contact the administrator.',
-      not_configured: 'Supabase is not configured yet. Complete Setup first.',
+      not_configured: 'The sign-in service is not configured yet. Please contact support.',
       default: 'Authentication failed. Please try again.'
     },
     hi: {
@@ -113,10 +134,12 @@ export function mapAuthError(error, lang = 'en') {
       email_not_confirmed: 'साइन इन करने से पहले कृपया अपना ईमेल सत्यापित करें।',
       already_registered: 'इस ईमेल से पहले से एक खाता मौजूद है।',
       weak_password: 'पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।',
+      reauth_required: 'सुरक्षा के लिए आगे बढ़ने से पहले अपनी पहचान सत्यापित करें।',
+      reauth_invalid: 'सत्यापन कोड अमान्य है या इसकी अवधि समाप्त हो गई है। नया कोड मंगाकर फिर प्रयास करें।',
       rate_limited: 'बहुत अधिक प्रयास हुए। कृपया थोड़ी देर बाद पुनः प्रयास करें।',
       network: 'प्रमाणीकरण सेवा से जुड़ने में नेटवर्क त्रुटि हुई।',
       inactive: 'आपका खाता निष्क्रिय कर दिया गया है। व्यवस्थापक से संपर्क करें।',
-      not_configured: 'Supabase अभी कॉन्फ़िगर नहीं है। पहले सेटअप पूरा करें।',
+      not_configured: 'साइन-इन सेवा अभी उपलब्ध नहीं है। कृपया सहायता से संपर्क करें।',
       default: 'प्रमाणीकरण विफल रहा। कृपया पुनः प्रयास करें।'
     }
   };
@@ -131,6 +154,12 @@ export function mapAuthError(error, lang = 'en') {
   }
   if (raw.includes('already registered') || raw.includes('user already exists')) {
     return t.already_registered;
+  }
+  if (raw.includes('reauthentication_not_valid')) {
+    return t.reauth_invalid;
+  }
+  if (raw.includes('reauthentication_needed')) {
+    return t.reauth_required;
   }
   if (raw.includes('password') && (raw.includes('least') || raw.includes('weak'))) {
     return t.weak_password;

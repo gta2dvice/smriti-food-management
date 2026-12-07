@@ -1,13 +1,18 @@
-import { useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext.jsx';
-import { mapAuthError } from '../lib/roles.js';
-import LanguageSwitcher from '../components/common/LanguageSwitcher.jsx';
+import { mapAuthError, ROLES } from '../lib/roles.js';
+import { clearAuthReturnPath, getSavedAuthReturnPath, resolveAuthReturnPath } from '../lib/authNavigation.js';
+import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
+import ConfigurationUnavailable from '../components/common/ConfigurationUnavailable.jsx';
+import BackButton from '../components/common/BackButton.jsx';
 
 export default function RegisterPage() {
   const { t, i18n } = useTranslation(['auth', 'common']);
   const { isConfigured, profile, signUpStudent } = useAuth();
+  const location = useLocation();
+  const savedReturnPath = location.state?.from || getSavedAuthReturnPath();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -16,12 +21,18 @@ export default function RegisterPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  useEffect(() => {
+    if (profile) clearAuthReturnPath();
+  }, [profile]);
+
   if (!isConfigured) {
-    return <Navigate to="/setup" replace />;
+    return <ConfigurationUnavailable />;
   }
 
   if (profile) {
-    return <Navigate to="/app" replace />;
+    if (profile.role !== ROLES.STUDENT) return <Navigate to="/" replace />;
+    const destination = resolveAuthReturnPath({ profile, path: savedReturnPath }) || '/';
+    return <Navigate to={destination} replace />;
   }
 
   async function handleSubmit(e) {
@@ -35,32 +46,41 @@ export default function RegisterPage() {
     }
 
     setSubmitting(true);
-    const { error } = await signUpStudent({
-      fullName,
-      email,
-      phone,
-      password,
-      language: i18n.language
-    });
-    setSubmitting(false);
+    let data;
+    let error;
+    try {
+      ({ data, error } = await signUpStudent({
+        fullName,
+        email,
+        phone,
+        password,
+        language: i18n.language
+      }));
+    } finally {
+      setPassword('');
+      setSubmitting(false);
+    }
 
     if (error) {
       setErrorMsg(mapAuthError(error, i18n.language));
       return;
     }
 
-    setSuccessMsg(t('auth:registerSuccess'));
+    setSuccessMsg(
+      t(data?.session ? 'auth:registerSignedIn' : 'auth:registerSuccess')
+    );
   }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
       <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
+            <div className="mb-3"><BackButton to="/student/sign-in" state={location.state} /></div>
             <h1 className="text-2xl font-bold text-slate-900">{t('auth:registerTitle')}</h1>
             <p className="mt-1 text-xs text-slate-600">{t('auth:registerSubtitle')}</p>
           </div>
-          <LanguageSwitcher />
+          <DisplayPreferences />
         </div>
 
         {errorMsg && (
@@ -146,7 +166,7 @@ export default function RegisterPage() {
 
         <div className="mt-5 border-t border-slate-200 pt-4 text-center text-sm">
           {t('auth:alreadyRegistered')}{' '}
-          <Link to="/login" className="font-semibold text-blue-700 hover:underline">
+          <Link to="/student/sign-in" state={location.state} className="font-semibold text-blue-700 hover:underline">
             {t('auth:signInBtn')}
           </Link>
         </div>

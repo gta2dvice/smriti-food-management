@@ -26,7 +26,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: order, error: orderErr } = await adminClient
       .from('orders')
-      .select('id, order_number, student_id, status, payment_status')
+      .select('id, order_number, customer_token_number, token_business_date, student_id, status, payment_status')
       .eq('id', orderId)
       .single();
 
@@ -50,7 +50,7 @@ Deno.serve(async (req: Request) => {
     });
 
     if (tokenErr || !qrRow) {
-      return jsonResponse({ error: 'QR_ISSUE_FAILED', message: tokenErr?.message }, 500);
+      return jsonResponse({ error: 'QR_ISSUE_FAILED', message: 'Pickup QR could not be issued.' }, 500);
     }
 
     if (qrRow.status !== 'ACTIVE') {
@@ -70,7 +70,9 @@ Deno.serve(async (req: Request) => {
       {
         qr_payload: qrPayload,
         expires_at: qrRow.expires_at,
-        order_number: order.order_number
+        order_number: order.order_number,
+        customer_token_number: order.customer_token_number,
+        token_business_date: order.token_business_date
       },
       200
     );

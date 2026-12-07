@@ -1,27 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Html5Qrcode } from 'html5-qrcode';
-import { formatCurrencyPaise, formatDateTimeIST } from '../../i18n/formatters.js';
+import { formatDateTimeIST } from '../../i18n/formatters.js';
+import { formatOrderToken } from '../../lib/orderToken.js';
 import { confirmPickupQr, verifyPickupQr } from '../../services/qrService.js';
 
 const SCANNER_ELEMENT_ID = 'smriti-qr-reader';
 
-export default function ShopkeeperQrScanPage() {
-  const { t, i18n } = useTranslation(['qr', 'orders', 'common']);
-  const { activeAssignment, isOnline, reloadOrders } = useOutletContext();
+export default function ShopkeeperQrScanPage({ expectedOrder = null, onBusyChange, onSuccess }) {
+  const { t, i18n } = useTranslation(['qr', 'orders']);
+  const { activeAssignment, isOnline, reloadOrders, playPickupSuccess, playPickupFailure } = useOutletContext();
   const shopId = activeAssignment?.shop_id;
-  const isHi = i18n.language === 'hi';
-
   const scannerRef = useRef(null);
+  const runVerifyRef = useRef(null);
+  const isMountedRef = useRef(true);
+  const scanLockRef = useRef(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [manualQr, setManualQr] = useState('');
-  const [scannedQr, setScannedQr] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [continuousMode, setContinuousMode] = useState(false);
+  const [lastSuccessOrder, setLastSuccessOrder] = useState('');
 
-  const stopCamera = async () => {
+  const stopCamera = useCallback(async () => {
     const inst = scannerRef.current;
     if (inst) {
       try {
@@ -34,33 +37,91 @@ export default function ShopkeeperQrScanPage() {
       }
       scannerRef.current = null;
     }
-    setCameraActive(false);
-  };
+    if (isMountedRef.current) setCameraActive(false);
+  }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       const inst = scannerRef.current;
+      scannerRef.current = null;
       if (inst) {
-        inst
-          .stop()
-          .then(() => inst.clear())
-          .catch(() => {});
+        const releaseCamera = async () => {
+          try {
+            if (inst.isScanning) await inst.stop();
+            await inst.clear();
+          } catch {
+            // Ignore camera teardown errors during route changes.
+          }
+        };
+        releaseCamera();
       }
     };
   }, []);
 
-  async function runVerify(rawQr) {
-    if (!isOnline || !shopId || !rawQr?.trim()) return;
+  useEffect(() => {
+    if (!isOnline) void stopCamera();
+  }, [isOnline, stopCamera]);
+
+  async function runVerify(rawQr, lockHeld = false) {
+    if (!isOnline || !shopId || !rawQr?.trim()) {
+      if (lockHeld) scanLockRef.current = false;
+      return;
+    }
+    if (!lockHeld && scanLockRef.current) return;
+    if (!lockHeld) scanLockRef.current = true;
     setBusy(true);
+    onBusyChange?.(true);
     setResult(null);
-    setScannedQr(rawQr.trim());
-    const res = await verifyPickupQr(rawQr.trim(), shopId);
-    setBusy(false);
-    setResult(res);
+    setLastSuccessOrder('');
+    let completedResult = null;
+    try {
+      const verified = await verifyPickupQr(rawQr.trim(), shopId, expectedOrder?.id || null);
+      if (verified?.outcome !== 'VERIFIED') {
+        setResult(verified);
+        await playPickupFailure?.();
+        return;
+      }
+
+      const confirmed = await confirmPickupQr(rawQr.trim(), shopId, expectedOrder?.id || null);
+      setResult(confirmed);
+      if (confirmed?.ok && confirmed?.outcome === 'COMPLETED') {
+        completedResult = confirmed;
+        try {
+          await reloadOrders?.();
+        } catch {
+          // The handover is already confirmed by the server; the dashboard can refresh separately.
+        }
+        await playPickupSuccess?.();
+      } else {
+        await playPickupFailure?.();
+      }
+    } catch {
+      setResult({ ok: false, outcome: 'ERROR' });
+      await playPickupFailure?.();
+    } finally {
+      setBusy(false);
+      onBusyChange?.(false);
+      scanLockRef.current = false;
+    }
+
+    if (completedResult) {
+      if (expectedOrder) {
+        await onSuccess?.(completedResult);
+      } else if (continuousMode) {
+        setLastSuccessOrder(formatOrderToken(completedResult) || '');
+        await handleScanNext();
+      }
+    }
   }
 
-  async function startCamera() {
-    if (!isOnline) return;
+  useEffect(() => {
+    runVerifyRef.current = runVerify;
+  });
+
+  const startCamera = useCallback(async () => {
+    if (!isOnline || !shopId || scannerRef.current) return;
     setCameraError('');
     setResult(null);
 
@@ -68,234 +129,170 @@ export default function ShopkeeperQrScanPage() {
       const scanner = new Html5Qrcode(SCANNER_ELEMENT_ID);
       scannerRef.current = scanner;
       setCameraActive(true);
-
       await scanner.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
+        {
+          fps: 10,
+          qrbox: (width, height) => {
+            const edge = Math.min(width, height, 280);
+            return { width: edge, height: edge };
+          }
+        },
         async (decodedText) => {
+          if (scanLockRef.current) return;
+          scanLockRef.current = true;
           await stopCamera();
-          await runVerify(decodedText);
+          await runVerifyRef.current?.(decodedText, true);
         },
         () => {
           // Ignore per-frame decode misses
         }
       );
+      if (!isMountedRef.current) {
+        try {
+          if (scanner.isScanning) await scanner.stop();
+          await scanner.clear();
+        } catch {
+          // Finish releasing a camera whose permission prompt resolved after close.
+        }
+        if (scannerRef.current === scanner) scannerRef.current = null;
+        return;
+      }
+      setCameraActive(true);
     } catch {
-      setCameraActive(false);
-      scannerRef.current = null;
-      setCameraError(t('qr:scanner.cameraError'));
+      await stopCamera();
+      if (isMountedRef.current) setCameraError(t('qr:scanner.cameraError'));
     }
-  }
+  }, [isOnline, shopId, stopCamera, t]);
 
-  async function handleConfirmHandover() {
-    if (!isOnline || !shopId || !scannedQr) return;
-    setBusy(true);
-    const res = await confirmPickupQr(scannedQr, shopId);
-    setBusy(false);
-    setResult(res);
-    if (res?.ok) {
-      await reloadOrders?.();
-    }
-  }
+  useEffect(() => {
+    if (!isOnline || !shopId) return undefined;
+    // Defer one tick so React StrictMode's development cleanup can cancel the
+    // first mount attempt before starting the real camera session.
+    const timer = window.setTimeout(() => { void startCamera(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isOnline, shopId, startCamera]);
 
   function handleReset() {
     setResult(null);
-    setScannedQr('');
     setManualQr('');
     setCameraError('');
   }
 
-  return (
-    <div className="mx-auto max-w-2xl space-y-5">
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="text-xl font-bold text-slate-900">{t('qr:scanner.title')}</h2>
-        <p className="mt-1 text-sm text-slate-600">{t('qr:scanner.subtitle')}</p>
-      </div>
+  async function handleScanNext() {
+    await stopCamera();
+    handleReset();
+    window.requestAnimationFrame(() => startCamera());
+  }
 
-      {!isOnline && (
-        <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm font-bold text-red-900">
-          {t('qr:scanner.offlineWarning')}
+  return (
+    <div className="mx-auto w-full max-w-xl space-y-3">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
+        <div>
+          <h2 className="text-lg font-bold text-stone-950">{t('qr:scanner.title')}</h2>
+          {expectedOrder && (
+            <p className="mt-1 text-sm font-semibold text-stone-700">
+              {t('qr:scanner.selectedOrderTitle', { order: formatOrderToken(expectedOrder) || t('orders:student.tokenPending') })}
+            </p>
+          )}
+        </div>
+        {!expectedOrder && (
+          <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-stone-800">
+            <input type="checkbox" checked={continuousMode} onChange={(event) => setContinuousMode(event.target.checked)} className="h-5 w-5 accent-emerald-800" />
+            <span>{t('qr:scanner.continuousMode')}</span>
+          </label>
+        )}
+      </header>
+
+      {!isOnline && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">{t('qr:scanner.offlineWarning')}</p>}
+
+      {lastSuccessOrder && (
+        <div role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-950">
+          {t('qr:scanner.continuousReady', { order: lastSuccessOrder })}
         </div>
       )}
 
+      <div id={SCANNER_ELEMENT_ID} className={cameraActive ? 'min-h-64 overflow-hidden rounded-xl border border-stone-300 bg-black' : 'hidden'} />
+
+      {busy && (
+        <p role="status" className="rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm font-semibold text-stone-800">
+          {t('qr:scanner.verifying')}
+        </p>
+      )}
+
+      {cameraError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <span>{cameraError}</span>
+          <button type="button" disabled={!isOnline || busy} onClick={() => void startCamera()} className="min-h-11 rounded-lg border border-amber-500 bg-white px-4 font-bold text-amber-950 disabled:opacity-50">
+            {t('qr:scanner.retryCamera')}
+          </button>
+        </div>
+      )}
+
+      {!result && !cameraActive && !cameraError && !busy && isOnline && (
+        <p role="status" className="rounded-lg bg-white px-4 py-3 text-sm text-stone-700">{t('qr:scanner.cameraStarting')}</p>
+      )}
+
       {!result && (
-        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-wrap gap-3">
-            {!cameraActive ? (
-              <button
-                type="button"
-                disabled={!isOnline || busy}
-                onClick={startCamera}
-                className="min-h-14 flex-1 rounded-xl bg-blue-700 px-6 py-3 text-base font-bold text-white hover:bg-blue-800 disabled:bg-slate-300"
-              >
-                {t('qr:scanner.startCamera')}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="min-h-14 flex-1 rounded-xl border border-red-300 bg-red-50 px-6 py-3 text-base font-bold text-red-700 hover:bg-red-100"
-              >
-                {t('qr:scanner.stopCamera')}
-              </button>
-            )}
-          </div>
-
-          <div
-            id={SCANNER_ELEMENT_ID}
-            className={cameraActive ? 'overflow-hidden rounded-xl border border-slate-200' : 'hidden'}
-          />
-
-          {cameraError && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              {cameraError}
-            </p>
-          )}
-
+        <details className="rounded-lg border border-stone-200 bg-white px-4 py-3">
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-stone-800">{t('qr:scanner.troubleshooting')}</summary>
+          <p className="mb-3 text-sm leading-6 text-stone-600">{t('qr:scanner.manualHelp')}</p>
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              runVerify(manualQr);
+            onSubmit={async (event) => {
+              event.preventDefault();
+              await stopCamera();
+              await runVerify(manualQr);
             }}
-            className="space-y-2 border-t border-slate-200 pt-4"
+            className="space-y-2"
           >
-            <label htmlFor="manual-qr-input" className="block text-xs font-semibold text-slate-600">
-              {t('qr:scanner.manualLabel')}
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="manual-qr-input"
-                type="text"
-                value={manualQr}
-                onChange={(e) => setManualQr(e.target.value)}
-                placeholder={t('qr:scanner.manualPlaceholder')}
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-mono"
-              />
-              <button
-                type="submit"
-                disabled={!isOnline || busy || !manualQr.trim()}
-                className="min-h-11 rounded-lg bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:bg-slate-300"
-              >
-                {busy ? t('qr:scanner.verifying') : t('qr:scanner.verifyBtn')}
-              </button>
-            </div>
+            <label htmlFor="manual-qr-input" className="block text-sm font-medium text-stone-700">{t('qr:scanner.manualLabel')}</label>
+            <input
+              id="manual-qr-input"
+              type="text"
+              value={manualQr}
+              onChange={(event) => setManualQr(event.target.value)}
+              placeholder={t('qr:scanner.manualPlaceholder')}
+              className="min-h-11 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm font-mono"
+            />
+            <button type="submit" disabled={!isOnline || busy || !manualQr.trim()} className="min-h-11 rounded-lg bg-stone-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              {busy ? t('qr:scanner.verifying') : t('qr:scanner.verifyBtn')}
+            </button>
           </form>
-        </section>
+        </details>
       )}
 
-      {result && result.outcome === 'VERIFIED' && (
-        <section className="space-y-4 rounded-xl border-2 border-emerald-600 bg-white p-6 shadow-xs">
-          <div className="rounded-lg bg-emerald-50 px-4 py-3">
-            <h3 className="text-xl font-bold text-emerald-800">{t('qr:scanner.verifiedTitle')}</h3>
-            <p className="mt-1 text-sm font-semibold text-emerald-950">
-              #{result.order?.order_number} • {result.order?.customer_name}
-            </p>
-          </div>
-
-          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-sm">
-            {(result.items || []).map((item) => (
-              <li key={item.id} className="flex justify-between py-2">
-                <span className="font-semibold text-slate-900">
-                  {isHi ? item.name_snapshot_hi : item.name_snapshot_en} × {item.quantity}
-                </span>
-                <span className="font-bold text-slate-800">
-                  {formatCurrencyPaise(item.line_total_paise, i18n.language)}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          {result.order?.special_instructions && (
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-              {t('orders:shopkeeper.instructions')}: {result.order.special_instructions}
-            </p>
-          )}
-
-          <div className="flex items-center justify-between text-base font-bold text-slate-900">
-            <span>{t('orders:cart.totalPayable')}</span>
-            <span>{formatCurrencyPaise(result.order?.total_paise, i18n.language)}</span>
-          </div>
-
-          <div className="flex flex-wrap gap-3 pt-2">
-            <button
-              type="button"
-              disabled={!isOnline || busy}
-              onClick={handleConfirmHandover}
-              className="min-h-16 flex-1 rounded-xl bg-emerald-700 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-800 disabled:bg-slate-300"
-            >
-              {busy ? t('qr:scanner.confirming') : t('qr:scanner.confirmHandoverBtn')}
-            </button>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="min-h-16 rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              {t('common:back')}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {result && result.outcome === 'COMPLETED' && (
-        <section className="space-y-4 rounded-xl border-2 border-emerald-600 bg-emerald-50 p-6 text-emerald-950">
-          <h3 className="text-xl font-bold text-emerald-800">{t('qr:scanner.completedTitle')}</h3>
-          <p className="text-sm font-medium">
-            #{result.order_number} — {t('qr:scanner.completedMsg')}
-          </p>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="min-h-14 w-full rounded-xl bg-emerald-700 px-6 py-3 text-base font-bold text-white hover:bg-emerald-800"
-          >
-            {t('qr:scanner.scanNextBtn')}
+      {result?.outcome === 'COMPLETED' && (
+        <section role="status" className="space-y-3 rounded-xl border border-emerald-400 bg-emerald-50 p-4 text-emerald-950">
+          <h3 className="text-lg font-bold">{t('qr:scanner.completedTitle')}</h3>
+          <p className="text-base font-semibold">{formatOrderToken(result) || t('orders:student.tokenPending')} — {t('qr:scanner.completedMsg')}</p>
+          <button type="button" onClick={handleScanNext} className="min-h-12 w-full rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-900">
+            {continuousMode && !expectedOrder ? t('qr:scanner.continuousNextBtn') : t('qr:scanner.scanNextBtn')}
           </button>
         </section>
       )}
 
-      {result && result.outcome === 'ALREADY_COLLECTED' && (
-        <section className="space-y-4 rounded-xl border-2 border-red-600 bg-red-50 p-6 text-red-950">
-          <h3 className="text-xl font-bold text-red-700">{t('qr:scanner.alreadyCollectedTitle')}</h3>
+      {result?.outcome === 'ALREADY_COLLECTED' && (
+        <section className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4 text-red-950">
+          <h3 className="text-lg font-bold">{t('qr:scanner.alreadyCollectedTitle')}</h3>
           <p className="text-sm font-medium">{t('qr:scanner.alreadyCollectedMsg')}</p>
-          <div className="space-y-1 rounded-lg bg-white/80 p-3 text-xs text-red-900">
-            {result.order_number && <p>#{result.order_number}</p>}
-            {result.collected_at && (
-              <p>
-                {t('qr:scanner.collectedAt')}:{' '}
-                {formatDateTimeIST(result.collected_at, i18n.language)}
-              </p>
-            )}
-            {result.verified_by_name && (
-              <p>
-                {t('qr:scanner.verifiedBy')}: {result.verified_by_name}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="min-h-14 w-full rounded-xl bg-red-700 px-6 py-3 text-base font-bold text-white hover:bg-red-800"
-          >
+          {formatOrderToken(result) && <p className="text-base font-bold">{formatOrderToken(result)}</p>}
+          {result.collected_at && <p className="text-sm">{t('qr:scanner.collectedAt')}: {formatDateTimeIST(result.collected_at, i18n.language)}</p>}
+          {result.verified_by_name && <p className="text-sm">{t('qr:scanner.verifiedBy')}: {result.verified_by_name}</p>}
+          <button type="button" onClick={handleScanNext} className="min-h-12 w-full rounded-lg bg-red-800 px-4 py-2 text-sm font-bold text-white">
             {t('qr:scanner.scanNextBtn')}
           </button>
         </section>
       )}
 
-      {result &&
-        result.outcome !== 'VERIFIED' &&
-        result.outcome !== 'COMPLETED' &&
-        result.outcome !== 'ALREADY_COLLECTED' && (
-          <section className="space-y-4 rounded-xl border-2 border-red-500 bg-red-50 p-6 text-red-950">
-            <h3 className="text-xl font-bold text-red-700">{t('qr:scanner.ineligibleTitle')}</h3>
-            <p className="text-sm">{t('qr:scanner.ineligibleMsg')}</p>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="min-h-14 w-full rounded-xl bg-slate-900 px-6 py-3 text-base font-bold text-white hover:bg-slate-800"
-            >
-              {t('qr:scanner.scanNextBtn')}
-            </button>
-          </section>
-        )}
+      {result && !['COMPLETED', 'ALREADY_COLLECTED'].includes(result.outcome) && (
+        <section role="alert" className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4 text-red-950">
+          <h3 className="text-lg font-bold">{result?.outcome === 'MISMATCH' ? t('qr:scanner.orderMismatchTitle') : result?.outcome === 'ERROR' ? t('qr:scanner.errorTitle') : t('qr:scanner.ineligibleTitle')}</h3>
+          <p className="text-sm leading-6">{result?.outcome === 'MISMATCH' ? t('qr:scanner.orderMismatchMsg') : result?.outcome === 'ERROR' ? t('qr:scanner.networkError') : t('qr:scanner.ineligibleMsg')}</p>
+          <button type="button" onClick={handleScanNext} className="min-h-12 w-full rounded-lg bg-stone-900 px-4 py-2 text-sm font-bold text-white">
+            {t('qr:scanner.scanNextBtn')}
+          </button>
+        </section>
+      )}
     </div>
   );
 }

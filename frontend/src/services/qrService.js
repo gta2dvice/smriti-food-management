@@ -27,7 +27,7 @@ async function invokeQrFunction(fnName, body) {
     ok: false,
     outcome: 'ERROR',
     code: 'NETWORK_ERROR',
-    message: error?.message || 'Network error'
+    message: 'Network error. Please try again.'
   };
 }
 
@@ -35,10 +35,18 @@ export async function fetchOrderQrToken(orderId) {
   return invokeQrFunction('qr-get-token', { order_id: orderId });
 }
 
-export async function verifyPickupQr(rawQr, shopId) {
-  return invokeQrFunction('qr-verify', { raw_qr: rawQr, shop_id: shopId });
+export async function verifyPickupQr(rawQr, shopId, expectedOrderId = null) {
+  return invokeQrFunction('qr-verify', {
+    raw_qr: rawQr,
+    shop_id: shopId,
+    expected_order_id: expectedOrderId
+  });
 }
 
-export async function confirmPickupQr(rawQr, shopId) {
-  return invokeQrFunction('qr-confirm', { raw_qr: rawQr, shop_id: shopId });
+export async function confirmPickupQr(rawQr, shopId, expectedOrderId = null) {
+  return invokeQrFunction('qr-confirm', {
+    raw_qr: rawQr,
+    shop_id: shopId,
+    expected_order_id: expectedOrderId
+  });
 }

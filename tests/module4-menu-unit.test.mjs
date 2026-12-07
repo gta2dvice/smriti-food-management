@@ -43,3 +43,22 @@ test('202612030005_menu_management.sql enforces duplicate prevention, positive p
   assert.match(sql, /ARRAY\['image\/jpeg', 'image\/png', 'image\/webp'\]/);
   assert.match(sql, /\(storage\.foldername\(name\)\)\[1\]/);
 });
+
+test('public menu RPC is read-only and exposes no inventory quantities or private tables', () => {
+  const sql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612060001_public_menu_read_rpc.sql'),
+    'utf8'
+  );
+
+  assert.match(sql, /RETURNS JSONB[\s\S]*?LANGUAGE sql[\s\S]*?STABLE[\s\S]*?SECURITY DEFINER/i);
+  assert.match(sql, /SET search_path = pg_catalog, public/i);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.get_public_menu\(\) FROM PUBLIC/i);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.get_public_menu\(\) TO anon, authenticated/i);
+  assert.match(sql, /NOTIFY pgrst, 'reload schema'/i);
+  assert.match(sql, /s\.is_active = TRUE/);
+  assert.match(sql, /fi\.is_hidden = FALSE[\s\S]*?fi\.is_archived = FALSE/);
+  assert.match(sql, /inv\.stock_quantity > inv\.reserved_quantity/);
+  assert.doesNotMatch(sql, /'stock_quantity'|'reserved_quantity'|'low_stock_threshold'/i);
+  assert.doesNotMatch(sql, /public\.(users|orders|payments|shop_staff|inventory_reservations)/i);
+  assert.doesNotMatch(sql, /GRANT\s+SELECT[\s\S]*?TO\s+anon/i);
+});

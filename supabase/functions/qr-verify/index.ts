@@ -15,6 +15,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => null);
     const rawQr = body?.raw_qr;
     const shopId = body?.shop_id;
+    const expectedOrderId = body?.expected_order_id || null;
 
     if (!rawQr || !shopId) {
       return jsonResponse({ error: 'INVALID_REQUEST', message: 'raw_qr and shop_id are required.' }, 400);
@@ -68,6 +69,10 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: false, outcome: 'INVALID', code: sigCheck.code }, 400);
     }
 
+    if (expectedOrderId && qrRow.order_id !== expectedOrderId) {
+      return jsonResponse({ ok: false, outcome: 'MISMATCH', code: 'QR_ORDER_MISMATCH' }, 409);
+    }
+
     const tokenHash = await computeTokenHash(qrRow.id, qrRow.nonce);
     const { data: result, error: rpcErr } = await adminClient.rpc('verify_pickup_qr', {
       p_token_hash: tokenHash,
@@ -75,7 +80,19 @@ Deno.serve(async (req: Request) => {
     });
 
     if (rpcErr) {
-      return jsonResponse({ error: 'VERIFY_FAILED', message: rpcErr.message }, 500);
+      return jsonResponse({ error: 'VERIFY_FAILED', message: 'Pickup verification could not be completed.' }, 500);
+    }
+
+    if (result?.outcome === 'VERIFIED' || result?.outcome === 'ALREADY_COLLECTED') {
+      const { data: orderToken } = await adminClient
+        .from('orders')
+        .select('customer_token_number, token_business_date')
+        .eq('id', qrRow.order_id)
+        .maybeSingle();
+      if (orderToken) {
+        if (result.order) result.order = { ...result.order, ...orderToken };
+        else Object.assign(result, orderToken);
+      }
     }
 
     const status =
@@ -85,6 +102,8 @@ Deno.serve(async (req: Request) => {
           ? 409
           : result?.outcome === 'WRONG_SHOP'
             ? 403
+            : result?.outcome === 'MISMATCH'
+              ? 409
             : 400;
 
     return jsonResponse(result, status);

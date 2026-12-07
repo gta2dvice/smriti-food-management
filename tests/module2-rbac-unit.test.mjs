@@ -52,6 +52,52 @@ test('Edge Function validation accepts valid SHOPKEEPER and KITCHEN_STAFF payloa
   assert.equal(validToggle.data.isAuthorized, false);
 });
 
+test('staff provisioning remains Super Admin only and creates pre-confirmed authorized staff', () => {
+  const functionSource = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/admin-manage-staff/index.ts'),
+    'utf8'
+  );
+  const authMigration = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612030004_rls_policies.sql'),
+    'utf8'
+  );
+
+  assert.match(functionSource, /requireSuperAdmin\(req\)/);
+  assert.match(functionSource, /email_confirm:\s*true/);
+  assert.match(authMigration, /INSERT INTO public\.users[\s\S]*?'STUDENT'::public\.user_role/);
+  assert.match(authMigration, /NEW\.role IS DISTINCT FROM OLD\.role/);
+  assert.match(authMigration, /CREATE POLICY shop_staff_admin_insert[\s\S]*?public\.is_super_admin\(\)/);
+});
+
+test('shopkeeper accounts cannot invoke global payment reconciliation or student payment verification', () => {
+  const reconcileSource = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/reconcile-payments/index.ts'),
+    'utf8'
+  );
+  const verifySource = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/cashfree-verify/index.ts'),
+    'utf8'
+  );
+
+  assert.match(reconcileSource, /ctx\.role !== 'SUPER_ADMIN'/);
+  assert.doesNotMatch(reconcileSource, /ctx\.role !== 'SUPER_ADMIN' && ctx\.role !== 'SHOPKEEPER'/);
+  assert.match(verifySource, /role !== 'SUPER_ADMIN' && role !== 'STUDENT'/);
+  assert.match(verifySource, /role === 'STUDENT' && order\.student_id !== callerId/);
+  assert.doesNotMatch(verifySource, /role === 'SHOPKEEPER'/);
+});
+
+test('student registration reports immediate sign-in only when Supabase returns a session', () => {
+  const registerPage = fs.readFileSync(path.join(ROOT, 'frontend/src/pages/RegisterPage.jsx'), 'utf8');
+  const authContext = fs.readFileSync(path.join(ROOT, 'frontend/src/contexts/AuthContext.jsx'), 'utf8');
+  const localConfig = fs.readFileSync(path.join(ROOT, 'supabase/config.jsonc'), 'utf8');
+
+  assert.match(registerPage, /data\?\.session\s*\?\s*'auth:registerSignedIn'/);
+  assert.match(authContext, /supabase\.auth\.signUp\(/);
+  assert.match(authContext, /full_name:\s*fullName\.trim\(\)/);
+  assert.doesNotMatch(authContext, /role:\s*['"](?:SUPER_ADMIN|SHOPKEEPER|KITCHEN_STAFF)['"]/);
+  assert.match(localConfig, /"enable_confirmations": false/);
+});
+
 test('0004_rls_policies.sql enables RLS on all 19 tables and forbids unrestricted USING (true)', () => {
   const rlsSql = fs.readFileSync(
     path.join(ROOT, 'supabase/migrations/202612030004_rls_policies.sql'),

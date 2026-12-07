@@ -43,9 +43,17 @@ Deno.serve(async (req: Request) => {
     });
 
     if (orderErr || !orderResult?.order) {
-      const msg = orderErr?.message || 'Unable to create order.';
-      const status = msg.includes('INSUFFICIENT_STOCK') || msg.includes('ITEM_UNAVAILABLE') ? 409 : 400;
-      return jsonResponse({ error: 'ORDER_CREATION_FAILED', message: msg }, status);
+      const internalMessage = orderErr?.message || '';
+      const unavailable = internalMessage.includes('INSUFFICIENT_STOCK') || internalMessage.includes('ITEM_UNAVAILABLE');
+      return jsonResponse(
+        {
+          error: unavailable ? 'ITEMS_UNAVAILABLE' : 'ORDER_CREATION_FAILED',
+          message: unavailable
+            ? 'One or more selected items are no longer available. Review your cart and try again.'
+            : 'Unable to create order. Please try again.'
+        },
+        unavailable ? 409 : 400
+      );
     }
 
     const order = orderResult.order;
@@ -101,7 +109,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(
         {
           error: 'CASHFREE_INITIATE_FAILED',
-          message: cfJson?.message || 'Unable to create Cashfree payment session.'
+          message: 'Unable to start payment. Please try again.'
         },
         502
       );
@@ -120,7 +128,7 @@ Deno.serve(async (req: Request) => {
     });
 
     if (payInsertErr) {
-      return jsonResponse({ error: 'PAYMENT_RECORD_FAILED', message: payInsertErr.message }, 500);
+      return jsonResponse({ error: 'PAYMENT_RECORD_FAILED', message: 'Unable to start payment. Please try again.' }, 500);
     }
 
     await adminClient
@@ -130,7 +138,9 @@ Deno.serve(async (req: Request) => {
 
     return jsonResponse(
       {
-        order,
+        order_id: order.id,
+        order_number: order.order_number,
+        total_paise: order.total_paise,
         provider_order_id: providerOrderId,
         payment_session_id: cfJson.payment_session_id,
         reservation_expires_at: orderResult.reservation_expires_at

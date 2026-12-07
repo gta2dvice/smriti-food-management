@@ -1,0 +1,73 @@
+{
+  "title": "Menu & Food Availability",
+  "tabs": {
+    "availability": "Quick Availability",
+    "items": "Menu Items",
+    "categories": "Categories"
+  },
+  "status": {
+    "available": "Available",
+    "unavailable": "Unavailable",
+    "hidden": "Hidden from Students",
+    "visible": "Visible",
+    "active": "Active",
+    "inactive": "Inactive",
+    "tracked": "Inventory Tracked",
+    "manual": "Manual Availability",
+    "inStock": "In Stock",
+    "outOfStock": "Out of Stock",
+    "reserved": "Reserved"
+  },
+  "categories": {
+    "addTitle": "Add Category",
+    "editTitle": "Edit Category",
+    "nameEn": "Category Name (English)",
+    "nameHi": "Category Name (Hindi)",
+    "descEn": "Description (English, optional)",
+    "descHi": "Description (Hindi, optional)",
+    "sortOrder": "Display Order",
+    "isActive": "Category Active",
+    "saveBtn": "Save Category",
+    "archiveBtn": "Archive Category",
+    "confirmArchive": "Archive this category? Existing menu items will be preserved without a category.",
+    "empty": "No food categories created yet.",
+    "toggleActive": "Activate / Deactivate"
+  },
+  "items": {
+    "addBtn": "+ Add Food Item",
+    "addTitle": "Add Food Item",
+    "editTitle": "Edit Food Item",
+    "nameEn": "Food Name (English)",
+    "nameHi": "Food Name (Hindi)",
+    "descEn": "Description (English)",
+    "descHi": "Description (Hindi)",
+    "category": "Category",
+    "uncategorized": "No Category",
+    "priceInr": "Price (₹ INR)",
+    "imageLabel": "Food Image (JPG, PNG, WebP • Max 2 MB)",
+    "removeImage": "Remove Image",
+    "isAvailable": "Available for Ordering",
+    "isHidden": "Temporarily Hide from Students",
+    "trackInventory": "Track Stock Quantity",
+    "stockQuantity": "Stock Quantity",
+    "saveBtn": "Save Food Item",
+    "cancelBtn": "Cancel",
+    "editBtn": "Edit",
+    "archiveBtn": "Archive",
+    "confirmArchive": "Archive this food item? It will be hidden from students while preserving past order records.",
+    "confirmMakeUnavailable": "Mark this item as Unavailable? Students will immediately stop seeing it as orderable.",
+    "updateStockBtn": "Update Stock",
+    "empty": "No menu items added yet. Tap '+ Add Food Item' to begin.",
+    "tapToToggle": "Tap button to switch availability immediately",
+    "stockZeroNote": "Tracked stock is 0 — item is automatically marked Unavailable."
+  },
+  "student": {
+    "allCategories": "All Items",
+    "searchPlaceholder": "Search food...",
+    "availableTag": "Available",
+    "unavailableTag": "Currently Unavailable",
+    "stockRemaining": "{{count}} available",
+    "noItems": "No menu items available in this category yet.",
+    "orderingPendingNote": "Menu is live. Cart, Cashfree checkout, and pickup QR ordering will be enabled in Modules 5 and 6."
+  }
+}

@@ -1,15 +1,23 @@
 import { createClient } from '@supabase/supabase-js';
 import { evaluateSupabaseConfig } from './env.js';
 
-export const supabaseConfigStatus = evaluateSupabaseConfig(import.meta.env);
+// Keep Vite's full environment object out of runtime helpers and client config.
+const publicSupabaseEnv = {
+  VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL,
+  VITE_SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY,
+  VITE_APP_ENV: import.meta.env.VITE_APP_ENV,
+  VITE_CASHFREE_ENV: import.meta.env.VITE_CASHFREE_ENV
+};
+
+export const supabaseConfigStatus = evaluateSupabaseConfig(publicSupabaseEnv);
 
 /**
  * Singleton Supabase client (null until valid public VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are set).
  */
 export const supabase = supabaseConfigStatus.isConfigured
   ? createClient(
-      import.meta.env.VITE_SUPABASE_URL.trim(),
-      import.meta.env.VITE_SUPABASE_ANON_KEY.trim(),
+      publicSupabaseEnv.VITE_SUPABASE_URL.trim(),
+      publicSupabaseEnv.VITE_SUPABASE_ANON_KEY.trim(),
       {
         auth: {
           persistSession: true,
@@ -60,7 +68,7 @@ export async function checkSupabaseConnection() {
         .select('id', { count: 'exact', head: true });
 
       if (error) {
-        return { ok: false, status: 'query_error', message: error.message };
+        return { ok: false, status: 'query_error', message: 'Unable to check Supabase connection.' };
       }
       if (typeof count !== 'number') {
         return {
@@ -80,13 +88,13 @@ export async function checkSupabaseConnection() {
     return {
       ok: false,
       status: 'query_error',
-      message: pingError?.message || 'Unexpected health check response.'
+      message: 'Unable to check Supabase connection.'
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       status: 'network_error',
-      message: err instanceof Error ? err.message : 'Unable to reach Supabase.'
+      message: 'Unable to reach Supabase.'
     };
   }
 }
