@@ -39,7 +39,10 @@ export default function ProtectedRoute({
         : location.pathname.startsWith('/shopkeeper')
           ? '/shopkeeper'
           : '/student/sign-in';
-      return <Navigate to={signInPath} state={{ from: location.pathname }} replace />;
+      const paymentReturnPath = location.pathname === '/student/orders'
+        ? `${location.pathname}${location.search}`
+        : location.pathname;
+      return <Navigate to={signInPath} state={{ from: paymentReturnPath }} replace />;
     }
 
     return (

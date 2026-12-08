@@ -17,6 +17,7 @@ const AccountHomePage = lazy(() => import('./pages/AccountHomePage.jsx'));
 const AdminStaffPage = lazy(() => import('./pages/AdminStaffPage.jsx'));
 const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage.jsx'));
 const AdminRatingsPage = lazy(() => import('./pages/AdminRatingsPage.jsx'));
+const AdminFoodPollsPage = lazy(() => import('./pages/AdminFoodPollsPage.jsx'));
 const ShopkeeperLayout = lazy(() => import('./pages/shopkeeper/ShopkeeperLayout.jsx'));
 const ShopkeeperMenuPage = lazy(() => import('./pages/shopkeeper/ShopkeeperMenuPage.jsx'));
 const ShopkeeperQrScanPage = lazy(() => import('./pages/shopkeeper/ShopkeeperQrScanPage.jsx'));
@@ -139,6 +140,7 @@ export default function App() {
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="staff" element={<AdminStaffPage />} />
                 <Route path="ratings" element={<AdminRatingsPage />} />
+                <Route path="polls" element={<AdminFoodPollsPage />} />
                 <Route path="account" element={<AccountHomePage />} />
               </Route>
 

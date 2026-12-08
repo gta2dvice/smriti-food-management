@@ -1,9 +1,12 @@
 import { jsonResponse } from '../_shared/cors.ts';
 import { createServiceClient } from '../_shared/auth.ts';
+import { readRequestTextLimited } from '../_shared/http.mjs';
 import {
   parseCashfreeWebhookPayload,
   verifyCashfreeWebhookSignature
 } from '../_shared/cashfree.mjs';
+
+const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
@@ -11,8 +14,17 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    // Capture exact unmodified raw body bytes before parsing JSON
-    const rawBody = await req.text();
+    const bodyResult = await readRequestTextLimited(req, MAX_WEBHOOK_BODY_BYTES);
+    if (!bodyResult.ok) {
+      const tooLarge = bodyResult.reason === 'BODY_TOO_LARGE';
+      return jsonResponse(
+        { error: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST' },
+        tooLarge ? 413 : 400
+      );
+    }
+
+    // Keep the exact decoded request body for Cashfree's timestamp + raw-body HMAC.
+    const rawBody = bodyResult.text;
     const timestamp = req.headers.get('x-webhook-timestamp') || '';
     const signature = req.headers.get('x-webhook-signature') || '';
     const secret = Deno.env.get('CASHFREE_WEBHOOK_SECRET') || Deno.env.get('CASHFREE_SECRET_KEY') || '';
@@ -24,18 +36,20 @@ Deno.serve(async (req: Request) => {
       secret
     });
 
-    const adminClient = createServiceClient();
-
     if (!sigCheck.ok) {
-      await adminClient.from('audit_logs').insert({
-        action: 'CASHFREE_WEBHOOK_SIGNATURE_INVALID',
-        entity_type: 'payment_webhook',
-        metadata: { reason: sigCheck.reason }
-      });
-      return jsonResponse({ error: sigCheck.reason }, 401);
+      // This endpoint is public by design. Do not let arbitrary invalid requests
+      // create service-role audit rows; that would turn signature probing into
+      // unbounded privileged database writes.
+      return jsonResponse({ error: 'INVALID_WEBHOOK_SIGNATURE' }, 401);
     }
 
-    const payload = JSON.parse(rawBody);
+    const adminClient = createServiceClient();
+    let payload;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      return jsonResponse({ error: 'INVALID_PAYLOAD' }, 400);
+    }
     const parsed = parseCashfreeWebhookPayload(payload);
 
     if (!parsed.ok) {
@@ -47,16 +61,21 @@ Deno.serve(async (req: Request) => {
     }
 
     if (parsed.kind === 'PAYMENT') {
-      const { data, error } = await adminClient.rpc('process_payment_event', {
+      const eventInput = {
         p_provider_order_id: parsed.providerOrderId,
         p_provider_payment_id: parsed.providerPaymentId,
         p_event_key: parsed.eventKey,
         p_event_type: parsed.eventType,
-        p_payment_outcome: parsed.outcome,
-        p_amount_paise: parsed.amountPaise,
-        p_currency: parsed.currency,
         p_raw_payload: payload
-      });
+      };
+      const { data, error } = parsed.outcome === 'FAILED'
+        ? await adminClient.rpc('record_cashfree_payment_failure', eventInput)
+        : await adminClient.rpc('process_payment_event', {
+          ...eventInput,
+          p_payment_outcome: parsed.outcome,
+          p_amount_paise: parsed.amountPaise,
+          p_currency: parsed.currency
+        });
 
       if (error) {
         return jsonResponse({ error: 'WEBHOOK_PROCESSING_FAILED' }, 500);

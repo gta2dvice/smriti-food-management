@@ -1,9 +1,11 @@
 import { ROLES, STAFF_ROLES } from './roles.js';
+import { isSafePaymentReturnPath } from './paymentReturn.js';
 
 export const AUTH_RETURN_STORAGE_KEY = 'smriti_auth_return_to';
 
 const allowedReturnPath = (path) =>
   path === '/cart' ||
+  isSafePaymentReturnPath(path) ||
   /^\/student\/(?:orders|profile|account)$/.test(path) ||
   /^\/shopkeeper(?:\/(?:orders\/(?:new|preparing|ready|completed)|scan|menu|summary|account))?$/.test(path) ||
   /^\/admin(?:\/(?:staff|account|ratings))?$/.test(path);

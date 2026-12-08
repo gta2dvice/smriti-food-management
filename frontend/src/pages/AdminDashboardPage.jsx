@@ -55,6 +55,13 @@ export default function AdminDashboardPage() {
               {t('feedback:title')}
             </span>
           </Link>
+
+          <Link to="/admin/polls" className="group flex min-h-64 flex-col rounded-2xl border border-stone-200 bg-white p-5 transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 sm:p-6">
+            <p className="text-sm font-semibold text-emerald-800">{t('admin:dashboard.pollsEyebrow')}</p>
+            <h2 className="mt-2 text-xl font-bold text-stone-950">{t('admin:dashboard.pollsTitle')}</h2>
+            <p className="mt-2 text-sm leading-6 text-stone-600">{t('admin:dashboard.pollsDescription')}</p>
+            <span className="mt-auto inline-flex min-h-11 items-center self-start rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white group-hover:bg-emerald-900">{t('admin:dashboard.pollsAction')}</span>
+          </Link>
         </section>
       </div>
     </main>

@@ -32,8 +32,26 @@ test('Vercel SPA config includes fallback rewrite, security headers, and camera 
   const headers = vercel.headers[0].headers;
   const headerMap = Object.fromEntries(headers.map((h) => [h.key, h.value]));
   assert.equal(headerMap['X-Content-Type-Options'], 'nosniff');
+  assert.equal(headerMap['Strict-Transport-Security'], 'max-age=31536000');
   assert.equal(headerMap['X-Frame-Options'], 'DENY');
   assert.match(headerMap['Permissions-Policy'], /camera=\(self\)/);
+});
+
+test('Supabase runtime config keeps external jobs on handler-level authentication', () => {
+  const config = fs.readFileSync(path.join(ROOT, 'supabase/config.jsonc'), 'utf8');
+  const authHelper = fs.readFileSync(path.join(ROOT, 'supabase/functions/_shared/auth.ts'), 'utf8');
+
+  assert.match(config, /"minimum_password_length"\s*:\s*8/);
+  assert.match(config, /"cashfree-webhook"\s*:\s*\{\s*"verify_jwt"\s*:\s*false\s*\}/);
+  assert.match(config, /"reconcile-payments"\s*:\s*\{\s*"verify_jwt"\s*:\s*false\s*\}/);
+  assert.match(authHelper, /if\s*\(!supabaseUrl\s*\|\|\s*!anonKey\)/);
+  assert.doesNotMatch(authHelper, /anonKey\s*\|\|\s*Deno\.env\.get\(['"]SUPABASE_SERVICE_ROLE_KEY/);
+
+  const ordersSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612030007_orders_and_payments.sql'),
+    'utf8'
+  );
+  assert.match(ordersSql, /REVOKE ALL ON public\.shop_order_sequences FROM PUBLIC, anon, authenticated/i);
 });
 
 test('Supabase migrations enforce shop-scoped composite FKs, hardened search_path, and idempotent seed', () => {

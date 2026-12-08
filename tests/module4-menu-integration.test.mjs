@@ -5,17 +5,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+import { isSafeSupabaseMutationTarget } from './support/supabaseMutationTarget.mjs';
 
 const URL = process.env.SUPABASE_TEST_URL;
 const ANON_KEY = process.env.SUPABASE_TEST_ANON_KEY;
 const SERVICE_KEY = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
-const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY);
+const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY && isSafeSupabaseMutationTarget({
+  url: URL,
+  environment: process.env.SUPABASE_TEST_ENVIRONMENT,
+  allowMutations: process.env.SUPABASE_TEST_ALLOW_MUTATIONS
+}));
 
 test(
   'Live Module 4: categories, items, stock-zero auto-disable, manual unavailability, cross-shop denial, storage RLS & student visibility',
   {
     skip: !HAS_LIVE_ENV
-      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with 0001-0005 pushed'
+      ? 'Requires isolated local/staging Supabase credentials plus the explicit mutation-test target acknowledgement.'
       : false
   },
   async () => {

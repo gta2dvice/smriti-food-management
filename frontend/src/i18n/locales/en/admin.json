@@ -14,7 +14,11 @@
     "accountEyebrow": "Your account",
     "accountTitle": "Account overview",
     "accountDescription": "Review your profile and account settings.",
-    "accountAction": "View account"
+    "accountAction": "View account",
+    "pollsEyebrow": "Student preferences",
+    "pollsTitle": "Food polls",
+    "pollsDescription": "Ask students about possible future dishes. Results show aggregated preferences, not promised menu changes.",
+    "pollsAction": "Manage food polls"
   },
   "staff": {
     "navigationLabel": "Admin navigation",

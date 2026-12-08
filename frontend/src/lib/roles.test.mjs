@@ -85,11 +85,33 @@ test('evaluateRouteAccess blocks unauthorised shopkeeper/kitchen staff when requ
   );
 });
 
-test('mapAuthError returns localized EN and HI messages without exposing raw internals', () => {
+test('mapAuthError returns safe, localized invalid-credential messages', () => {
   const enMsg = mapAuthError({ message: 'Invalid login credentials' }, 'en');
   const hiMsg = mapAuthError({ message: 'Invalid login credentials' }, 'hi');
-  assert.match(enMsg, /Invalid email or password/);
+  assert.match(enMsg, /Incorrect email or password\. Please try again\./);
   assert.match(hiMsg, /ईमेल या पासवर्ड गलत/);
+});
+
+test('mapAuthError distinguishes actual rate limits from invalid credentials and generic wording', () => {
+  assert.equal(mapAuthError({ status: 429, message: 'Invalid login credentials' }), 'Too many attempts. Please try again later.');
+  assert.equal(mapAuthError({ code: 'over_request_rate_limit' }), 'Too many attempts. Please try again later.');
+  assert.match(mapAuthError({ status: 400, code: 'invalid_credentials', message: 'Invalid login credentials' }), /Incorrect email or password/);
+  assert.doesNotMatch(mapAuthError({ status: 400, message: 'Too many requests, please wait' }), /Too many attempts/);
+});
+
+test('mapAuthError localizes input, network, recovery, and unconfirmed-email errors safely', () => {
+  assert.equal(mapAuthError({ code: 'email_address_invalid' }), 'Please enter a valid email address.');
+  assert.equal(mapAuthError({ code: 'missing_password' }, 'hi'), 'कृपया अपना पासवर्ड दर्ज करें।');
+  assert.equal(mapAuthError(new TypeError('Failed to fetch')), 'Check your internet connection and try again.');
+  assert.equal(mapAuthError({ code: 'email_not_confirmed' }), 'Please verify your email address.');
+  assert.equal(mapAuthError({ code: 'password_mismatch' }, 'hi'), 'दोनों पासवर्ड मेल नहीं खाते।');
+  assert.equal(mapAuthError({ code: 'over_email_send_rate_limit' }, 'hi'), 'बहुत अधिक प्रयास हुए हैं। कृपया बाद में फिर प्रयास करें।');
+});
+
+test('signup duplicate responses do not reveal whether the submitted email is registered', () => {
+  const message = mapAuthError({ code: 'user_already_exists', message: 'User already exists' });
+  assert.match(message, /could not create your account/i);
+  assert.doesNotMatch(message, /already exists|registered/i);
 });
 
 test('mapAuthError gives a localized reauthentication prompt without exposing raw details', () => {

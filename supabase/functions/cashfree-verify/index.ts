@@ -75,31 +75,51 @@ Deno.serve(async (req: Request) => {
     );
 
     const paymentsList = await cfPaymentsRes.json().catch(() => []);
+    let retryAvailable = false;
     if (cfPaymentsRes.ok && Array.isArray(paymentsList) && paymentsList.length > 0) {
       const successTxn = paymentsList.find((p) => p.payment_status === 'SUCCESS');
-      const latestTxn = successTxn || paymentsList[0];
+      const pendingTxn = paymentsList.find((p) => p.payment_status === 'PENDING');
+      const allTerminalFailures = paymentsList.every((p) => ['FAILED', 'USER_DROPPED'].includes(String(p.payment_status || '').toUpperCase()));
+      const latestTxn = successTxn || pendingTxn || paymentsList[0];
       const cfStatus = String(latestTxn.payment_status || '').toUpperCase();
 
       let outcome = 'PENDING';
       if (cfStatus === 'SUCCESS') outcome = 'SUCCESS';
-      else if (cfStatus === 'FAILED' || cfStatus === 'USER_DROPPED') outcome = 'FAILED';
+      else if (!pendingTxn && allTerminalFailures) outcome = 'FAILED';
+      else if (!pendingTxn) outcome = 'UNKNOWN';
 
-      if (outcome !== 'PENDING') {
+      if (outcome === 'PENDING' || outcome === 'FAILED' || outcome === 'SUCCESS') {
         const cfPaymentId = latestTxn.cf_payment_id ? String(latestTxn.cf_payment_id) : '';
-        const { error: processError } = await adminClient.rpc('process_payment_event', {
+        const eventInput = {
           p_provider_order_id: payment.provider_order_id,
           p_provider_payment_id: cfPaymentId,
           p_event_key: `verify:${payment.provider_order_id}:${cfStatus}:${cfPaymentId}`,
           p_event_type: `VERIFY_${cfStatus}`,
-          p_payment_outcome: outcome,
-          p_amount_paise: cashfreeAmountToPaise(latestTxn.payment_amount ?? payment.amount_paise / 100),
-          p_currency: String(latestTxn.payment_currency || 'INR'),
           p_raw_payload: latestTxn
-        });
+        };
+        const { error: processError } = outcome === 'FAILED'
+          ? await adminClient.rpc('record_cashfree_payment_failure', eventInput)
+          : outcome === 'PENDING'
+            ? await adminClient.rpc('record_cashfree_payment_pending', eventInput)
+            : await adminClient.rpc('process_payment_event', {
+              ...eventInput,
+              p_payment_outcome: outcome,
+              p_amount_paise: cashfreeAmountToPaise(latestTxn.payment_amount ?? payment.amount_paise / 100),
+              p_currency: String(latestTxn.payment_currency || 'INR')
+            });
         if (processError) {
           return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'Unable to verify payment right now.' }, 500);
         }
       }
+      const { data: reservations, error: reservationError } = await adminClient
+        .from('inventory_reservations')
+        .select('status, expires_at')
+        .eq('order_id', order.id);
+      const reservationStateAllowsRetry = !reservationError && (reservations || []).every((reservation) =>
+        reservation.status === 'HELD' && Date.parse(reservation.expires_at) > Date.now()
+      );
+      retryAvailable = !successTxn && !pendingTxn && allTerminalFailures && paymentsList.length > 0 &&
+        order.status === 'PENDING_PAYMENT' && reservationStateAllowsRetry;
     }
 
     const { data: freshOrder } = await adminClient
@@ -108,7 +128,11 @@ Deno.serve(async (req: Request) => {
       .eq('id', order.id)
       .single();
 
-    return jsonResponse({ order_status: freshOrder?.status, payment_status: freshOrder?.payment_status }, 200);
+    return jsonResponse({
+      order_status: freshOrder?.status,
+      payment_status: freshOrder?.payment_status,
+      retry_available: retryAvailable && freshOrder?.status === 'PENDING_PAYMENT'
+    }, 200);
   } catch (err) {
     if (err instanceof HttpAuthError) {
       return jsonResponse({ error: err.code, message: err.message }, err.status);

@@ -1,8 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   addCartItem,
+  addCartItems,
+  addSurplusCartItem,
   computeCartTotals,
   removeCartItem,
+  removePurchasedCartItems,
   updateCartItemQty
 } from '../lib/cart.js';
 
@@ -38,21 +41,43 @@ export function CartProvider({ children }) {
 
   const addItem = useCallback(
     (item, confirmSwitchShop, maxQuantity = Number.POSITIVE_INFINITY) => {
-      if (maxQuantity < 1) return false;
       const existing = cart.items.find((entry) => entry.id === item.id);
-      if (cart.shopId === item.shop_id && existing?.quantity >= maxQuantity) return false;
+      const existingOfferMaximum = Number.isFinite(existing?.max_quantity) ? existing.max_quantity : Number.POSITIVE_INFINITY;
+      const effectiveMaximum = existing?.surplus_offer_id && !item.surplus_offer_id ? existingOfferMaximum : maxQuantity;
+      if (effectiveMaximum < 1) return false;
+      if (cart.shopId === item.shop_id && existing?.quantity >= effectiveMaximum) return false;
       if (cart.shopId && cart.shopId !== item.shop_id && cart.items.length > 0) {
         if (!confirmSwitchShop || !confirmSwitchShop()) {
           return false;
         }
-        setCart(addCartItem(EMPTY_CART, item, maxQuantity));
+        setCart(addCartItem(EMPTY_CART, item, effectiveMaximum));
         return true;
       }
-      setCart((prev) => addCartItem(prev, item, maxQuantity));
+      setCart((prev) => addCartItem(prev, item, effectiveMaximum));
       return true;
     },
     [cart.items, cart.shopId]
   );
+
+  const addItems = useCallback((selections = [], confirmSwitchShop) => {
+    const targetShopId = selections?.[0]?.item?.shop_id;
+    const shouldReplace = Boolean(cart.shopId && cart.shopId !== targetShopId && cart.items.length > 0);
+    if (shouldReplace && (!confirmSwitchShop || !confirmSwitchShop())) return false;
+    const result = addCartItems(cart, selections, { replaceExisting: shouldReplace });
+    if (!result.added) return false;
+    setCart(result.cart);
+    return true;
+  }, [cart]);
+
+  const addSurplusItem = useCallback((item, maxQuantity, confirmSwitchShop) => {
+    const shouldReplace = Boolean(cart.shopId && cart.shopId !== item.shop_id && cart.items.length > 0);
+    if (shouldReplace && (!confirmSwitchShop || !confirmSwitchShop())) return false;
+    const source = shouldReplace ? EMPTY_CART : cart;
+    const result = addSurplusCartItem(source, item, maxQuantity);
+    if (!result.added) return false;
+    setCart(result.cart);
+    return true;
+  }, [cart]);
 
   const updateQuantity = useCallback((itemId, nextQty, maxQuantity) => {
     setCart((prev) => updateCartItemQty(prev, itemId, nextQty, maxQuantity));
@@ -60,6 +85,10 @@ export function CartProvider({ children }) {
 
   const removeItem = useCallback((itemId) => {
     setCart((prev) => removeCartItem(prev, itemId));
+  }, []);
+
+  const removePurchasedItems = useCallback((purchasedItems = []) => {
+    setCart((prev) => removePurchasedCartItems(prev, purchasedItems));
   }, []);
 
   const clearCart = useCallback(() => {
@@ -73,8 +102,11 @@ export function CartProvider({ children }) {
     items: cart.items,
     totals,
     addItem,
+    addItems,
+    addSurplusItem,
     updateQuantity,
     removeItem,
+    removePurchasedItems,
     clearCart
   };
 

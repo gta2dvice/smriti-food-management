@@ -61,6 +61,45 @@ export async function fetchShopMenuItems(shopId) {
     .order('created_at', { ascending: false });
 }
 
+export async function setFoodItemPrepTime(itemId, minutes) {
+  if (!supabase || !itemId) return { data: null, error: new Error('Menu item is unavailable') };
+  return supabase.rpc('set_food_item_prep_time', { p_item_id: itemId, p_minutes: minutes });
+}
+
+export async function fetchShopPrepCapacity(shopId) {
+  if (!supabase || !shopId) return { data: null, error: null };
+  const result = await supabase.from('shops')
+    .select('prep_capacity_work_minutes_per_10m')
+    .eq('id', shopId)
+    .maybeSingle();
+  return { data: result.data?.prep_capacity_work_minutes_per_10m ?? null, error: result.error };
+}
+
+export async function fetchShopPrepConfig(shopId) {
+  if (!supabase || !shopId) return { data: null, error: null };
+  const result = await supabase.from('shops')
+    .select('prep_capacity_work_minutes_per_10m, prep_concurrent_orders')
+    .eq('id', shopId)
+    .maybeSingle();
+  return { data: result.data || null, error: result.error };
+}
+
+export async function setShopPrepCapacity(shopId, capacity) {
+  if (!supabase || !shopId) return { data: null, error: new Error('Canteen is unavailable') };
+  return supabase.rpc('set_shop_prep_capacity', {
+    p_shop_id: shopId,
+    p_work_minutes_per_10m: capacity
+  });
+}
+
+export async function setShopPrepConcurrency(shopId, concurrentOrders) {
+  if (!supabase || !shopId) return { data: null, error: new Error('Canteen is unavailable') };
+  return supabase.rpc('set_shop_prep_concurrency', {
+    p_shop_id: shopId,
+    p_concurrent_orders: concurrentOrders
+  });
+}
+
 /**
  * Uploads a validated image to <shop_id>/<uuid>.<ext>, executes upsert_food_item_with_inventory RPC,
  * cleans up newly uploaded orphan on RPC failure, and removes replaced old image after success.
@@ -184,7 +223,7 @@ export async function fetchStudentMenu() {
     supabase
       .from('food_items')
       .select(
-        'id, shop_id, category_id, name_en, name_hi, description_en, description_hi, price_paise, image_url, is_available, track_inventory, inventory(stock_quantity, reserved_quantity)'
+        'id, shop_id, category_id, name_en, name_hi, description_en, description_hi, price_paise, image_url, is_available, estimated_prep_minutes, track_inventory, inventory(stock_quantity, reserved_quantity)'
       )
       .eq('is_hidden', false)
       .eq('is_archived', false)
@@ -231,6 +270,93 @@ export async function fetchPublicMenu() {
     });
     return { shops: [], categories: [], items: [], error };
   }
+}
+
+/** Privacy-safe public aggregates only; never returns order identifiers or customer data. */
+export async function fetchPublicShopWorkload() {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('get_public_shop_workload');
+  if (error) return { data: null, error };
+  if (!data || !Array.isArray(data.shops)) {
+    return { data: null, error: new Error('Public workload response is invalid.') };
+  }
+  return { data, error: null };
+}
+
+export async function fetchPublicFoodPolls() {
+  if (!supabase) return { data: [], error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('get_public_food_polls');
+  return { data: Array.isArray(data) ? data : [], error };
+}
+
+export async function voteFoodPoll(pollId, optionId) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  return supabase.rpc('vote_food_poll', { p_poll_id: pollId, p_option_id: optionId });
+}
+
+export async function fetchShopFoodPolls(shopId) {
+  if (!supabase || !shopId) return { data: [], error: null };
+  const { data, error } = await supabase.rpc('get_shop_food_polls', { p_shop_id: shopId });
+  return { data: Array.isArray(data) ? data : [], error };
+}
+
+export async function createFoodPoll({ shopId, questionEn, questionHi, options, closesAt }) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  return supabase.rpc('create_food_poll', {
+    p_shop_id: shopId,
+    p_question_en: questionEn,
+    p_question_hi: questionHi,
+    p_options: options,
+    p_closes_at: closesAt
+  });
+}
+
+export async function closeFoodPoll(pollId) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  return supabase.rpc('close_food_poll', { p_poll_id: pollId });
+}
+
+export async function fetchPublicSurplusOffers() {
+  if (!supabase) return { data: [], error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('get_public_surplus_offers');
+  return { data: Array.isArray(data?.offers) ? data.offers : [], error };
+}
+
+export async function fetchShopSurplusOffers(shopId) {
+  if (!supabase || !shopId) return { data: [], error: null };
+  const { data, error } = await supabase.rpc('get_shop_surplus_offers', { p_shop_id: shopId });
+  return { data: Array.isArray(data) ? data : [], error };
+}
+
+export async function createSurplusOffer({ shopId, itemId, quantity, discountedPricePaise, collectionDeadline, descriptionEn, descriptionHi, safetyConfirmed }) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  return supabase.rpc('create_surplus_offer', {
+    p_shop_id: shopId,
+    p_food_item_id: itemId,
+    p_quantity: quantity,
+    p_discounted_price_paise: discountedPricePaise,
+    p_collection_deadline: collectionDeadline,
+    p_description_en: descriptionEn,
+    p_description_hi: descriptionHi,
+    p_safety_confirmed: safetyConfirmed
+  });
+}
+
+export async function updateSurplusOffer({ offerId, quantity, discountedPricePaise, collectionDeadline, descriptionEn, descriptionHi }) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  return supabase.rpc('update_surplus_offer', {
+    p_offer_id: offerId,
+    p_remaining_quantity: quantity,
+    p_discounted_price_paise: discountedPricePaise,
+    p_collection_deadline: collectionDeadline,
+    p_description_en: descriptionEn,
+    p_description_hi: descriptionHi
+  });
+}
+
+export async function endSurplusOffer(offerId) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  return supabase.rpc('end_surplus_offer', { p_offer_id: offerId });
 }
 
 export function subscribeToMenuUpdates(channelName, shopId, onMenuChanged) {
