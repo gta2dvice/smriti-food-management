@@ -45,6 +45,13 @@ Follow these steps whenever you are ready to connect external accounts. No paid 
 
 ---
 
+## Cashfree sandbox checkout from localhost
+
+- Use sandbox credentials in Supabase with `CASHFREE_ENV=sandbox` and set `VITE_CASHFREE_ENV=sandbox` in the frontend. Start checkout at `http://localhost:5173` or `http://127.0.0.1:5173` (port 5174 is also allowed). Use that same origin throughout checkout so the browser retains the student session.
+- Set the Supabase Edge Function secret `APP_PUBLIC_URL` to the deployed Vercel HTTPS origin, without a path. Deployed checkout uses that origin. Live Cashfree mode always uses the configured HTTPS origin.
+- If Cashfree rejects loopback for your sandbox, use the configured Vercel deployment for the entire test or expose the dev frontend through a Cashfree-approved HTTPS origin on a dedicated sandbox project. For the latter, set that project's `APP_PUBLIC_URL` to the approved origin and start checkout there. [Cashfree Hosted Web Checkout](https://www.cashfree.com/docs/payments/online/web/redirect)
+- After a sandbox payment, the browser should open `/student/orders` with the Smriti order ID. If prompted, sign in as the student who placed the order. Once the order is verified as paid, select **Show Pickup QR**.
+
 ## Step 3: Connect Vercel Hosting (Hobby Tier During Development)
 
 1. Sign in to [Vercel](https://vercel.com) with GitHub and click **Add New -> Project**.

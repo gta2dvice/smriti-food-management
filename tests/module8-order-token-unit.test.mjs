@@ -37,17 +37,21 @@ test('QR Edge Functions expose token display metadata without changing the signe
   assert.match(getToken, /buildSignedQrPayload/);
 });
 
-test('pickup scanner opens automatically, retries camera failures, and verifies then confirms without a second staff click', () => {
+test('scanner opens automatically and inspects the full camera frame without confirming pickup', () => {
   const scanner = fs.readFileSync(path.join(ROOT, 'frontend/src/pages/shopkeeper/ShopkeeperQrScanPage.jsx'), 'utf8');
   const dashboard = fs.readFileSync(path.join(ROOT, 'frontend/src/pages/shopkeeper/ShopkeeperPages.jsx'), 'utf8');
   assert.match(scanner, /setTimeout\(\(\) => \{ void startCamera\(\); \}, 0\)/);
   assert.match(scanner, /facingMode: 'environment'/);
-  assert.match(scanner, /qrbox:/);
+  assert.match(scanner, /formatsToSupport: \[Html5QrcodeSupportedFormats\.QR_CODE\]/);
+  assert.match(scanner, /window\.isSecureContext/);
+  assert.doesNotMatch(scanner, /qrbox:/);
   assert.match(scanner, /t\('qr:scanner.retryCamera'\)/);
   assert.match(scanner, /<details[\s\S]*?manualQr/);
-  assert.match(scanner, /verifyPickupQr\([\s\S]*?confirmPickupQr\(/);
-  assert.doesNotMatch(scanner, /handleConfirmHandover|t\('qr:scanner.startCamera'\)/);
-  assert.match(dashboard, /function handlePickupCompleted\(result\)[\s\S]*?setScanningOrder\(null\)/);
+  assert.match(scanner, /inspectOrderQr\(payload, shopId, expectedOrder\?\.id\)/);
+  assert.match(scanner, /onClick=\{\(\) => void handleAccept\(\)\}/);
+  assert.match(scanner, /await acceptOrder\(order\.id\)/);
+  assert.doesNotMatch(scanner, /confirmPickupQr|markOrderPreparing|markOrderReady/);
+  assert.match(dashboard, /<ShopkeeperQrScanPage expectedOrder=\{scanningOrder\}/);
 });
 
 test('short token display replaces customer-facing order references while retaining admin internal references', () => {

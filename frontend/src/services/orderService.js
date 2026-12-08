@@ -57,13 +57,8 @@ export async function initiateCheckoutAndPay({
     body: {
       shop_id: shopId,
       counter_id: counterId,
-      items: items.map((i) => ({
-        food_item_id: i.food_item_id || i.id,
-        quantity: i.quantity,
-        ...(i.surplus_offer_id ? { surplus_offer_id: i.surplus_offer_id } : {})
-      })),
-      special_instructions: specialInstructions,
-      return_base_url: window.location.origin
+      items: items.map((i) => ({ food_item_id: i.id, quantity: i.quantity })),
+      special_instructions: specialInstructions
     }
   });
 

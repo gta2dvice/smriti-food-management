@@ -77,7 +77,7 @@
     "refundsHeading": "Refunds needing attention",
     "historyPrompt": "Need to review earlier orders or daily totals?",
     "scanForOrder": "Scan QR for order #{{order}}",
-    "orderMatchRequired": "Only this order’s pickup QR can complete the handover.",
+    "orderMatchRequired": "Scan the pickup QR for this order to view its details.",
     "connectionLive": "Connected",
     "connectionOffline": "Offline — Check Internet",
     "assignedCounter": "Assigned Counter",

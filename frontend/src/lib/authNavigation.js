@@ -3,9 +3,29 @@ import { isSafePaymentReturnPath } from './paymentReturn.js';
 
 export const AUTH_RETURN_STORAGE_KEY = 'smriti_auth_return_to';
 
+const ORDER_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const PROVIDER_ORDER_ID = /^cf_[a-f0-9]{32}$/i;
+
+export function getStudentPaymentOrderId(params) {
+  const orderId = params.get('smriti_order_id') ?? params.get('order_id');
+  return ORDER_ID.test(orderId) ? orderId : null;
+}
+
+export function isStudentPaymentReturnPath(path) {
+  if (typeof path !== 'string' || !path.startsWith('/student/orders?') || path.includes('#')) {
+    return false;
+  }
+  const params = new globalThis.URLSearchParams(path.slice('/student/orders?'.length));
+  return Boolean(getStudentPaymentOrderId(params)) && [...params].every(([name, value]) => {
+    if (name === 'smriti_order_id') return ORDER_ID.test(value);
+    if (name === 'cf_order_id') return PROVIDER_ORDER_ID.test(value);
+    return name === 'order_id' && (ORDER_ID.test(value) || PROVIDER_ORDER_ID.test(value));
+  });
+}
+
 const allowedReturnPath = (path) =>
   path === '/cart' ||
-  isSafePaymentReturnPath(path) ||
+  isStudentPaymentReturnPath(path) ||
   /^\/student\/(?:orders|profile|account)$/.test(path) ||
   /^\/shopkeeper(?:\/(?:orders\/(?:new|preparing|ready|completed)|scan|menu|summary|account))?$/.test(path) ||
   /^\/admin(?:\/(?:staff|account|ratings))?$/.test(path);

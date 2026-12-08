@@ -7,42 +7,35 @@ export function getCashfreeBaseUrl(mode = 'sandbox') {
     : 'https://sandbox.cashfree.com/pg';
 }
 
-const LOCAL_RETURN_HOSTS = new Set(['localhost', '127.0.0.1']);
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const LOCAL_CHECKOUT_ORIGINS = new Set([
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174'
+]);
 
-/**
- * Resolve a trusted return origin. Hosted deployments must configure APP_PUBLIC_URL;
- * without it, only a local development origin supplied by the local frontend is accepted.
- */
-export function resolveCashfreeReturnOrigin({ configuredUrl = '', requestUrl = '', cashfreeMode = 'sandbox' } = {}) {
-  const configured = String(configuredUrl || '').trim();
-  const candidate = configured || String(requestUrl || '').trim();
-  if (!candidate) return null;
+export function resolveCashfreeReturnOrigin({ mode, requestOrigin, appPublicUrl }) {
+  if (String(mode).toLowerCase() === 'sandbox' && LOCAL_CHECKOUT_ORIGINS.has(requestOrigin)) {
+    return requestOrigin;
+  }
 
   try {
-    const url = new URL(candidate);
-    const localHost = LOCAL_RETURN_HOSTS.has(url.hostname.toLowerCase());
-    const isLocalHttp = url.protocol === 'http:' && localHost;
-    const isHttps = url.protocol === 'https:';
-    if ((!isHttps && !isLocalHttp) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-      return null;
+    const configured = new URL(appPublicUrl);
+    if (configured.protocol === 'https:' && !configured.username && !configured.password &&
+        configured.pathname === '/' && !configured.search && !configured.hash) {
+      return configured.origin;
     }
-    if (isLocalHttp && String(cashfreeMode).toLowerCase() === 'production') return null;
-    if (!configured && !isLocalHttp) return null;
-    return url.origin;
   } catch {
-    return null;
+    // An invalid or missing deployment origin cannot be used for checkout.
   }
+  return null;
 }
 
-/** Cashfree adds its own `order_id`; keep Smriti's database UUID in a distinct parameter. */
-export function buildCashfreeReturnUrl(returnOrigin, smritiOrderId) {
-  if (!UUID_PATTERN.test(String(smritiOrderId || ''))) {
-    throw new Error('Invalid Smriti order reference.');
-  }
-  const origin = resolveCashfreeReturnOrigin({ configuredUrl: returnOrigin });
-  if (!origin) throw new Error('Invalid payment return origin.');
-  return `${origin}/student/orders?smriti_order_id=${encodeURIComponent(smritiOrderId)}&order_id={order_id}`;
+export function buildCashfreeReturnUrl(origin, orderId, providerOrderId) {
+  const url = new URL('/student/orders', origin);
+  url.searchParams.set('smriti_order_id', orderId);
+  url.searchParams.set('cf_order_id', providerOrderId);
+  return url.href;
 }
 
 export function paiseToCashfreeAmount(paise) {

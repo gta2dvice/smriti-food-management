@@ -226,14 +226,6 @@ export function ShopkeeperDashboardHome() {
     await runAction(order.id, () => rejectOrder(order.id, reason.trim()));
   }
 
-  async function handlePickupCompleted(result) {
-    const token = formatOrderToken(result);
-    setSuccessMessage(token
-      ? t('shopkeeper:dashboard.pickupCompletedWithToken', { token })
-      : t('shopkeeper:dashboard.pickupCompleted'));
-    setScanningOrder(null);
-  }
-
   const selectAuthorizedRole = profile?.role === ROLES.SHOPKEEPER || profile?.role === ROLES.KITCHEN_STAFF;
 
   return (
@@ -425,7 +417,7 @@ export function ShopkeeperDashboardHome() {
               <button type="button" disabled={scannerBusy || busyIds.has(scanningOrder.id)} onClick={() => setScanningOrder(null)} className="min-h-11 min-w-11 rounded-lg border border-stone-300 bg-white px-3 text-lg font-bold text-stone-800 disabled:opacity-50" aria-label={t('common:close')}>×</button>
             </div>
             <Suspense fallback={<p className="rounded-lg bg-white p-5 text-sm text-stone-700">{t('common:loading')}</p>}>
-              <ShopkeeperQrScanPage expectedOrder={scanningOrder} onBusyChange={setScannerBusy} onSuccess={handlePickupCompleted} />
+              <ShopkeeperQrScanPage expectedOrder={scanningOrder} onBusyChange={setScannerBusy} />
             </Suspense>
           </section>
         </div>

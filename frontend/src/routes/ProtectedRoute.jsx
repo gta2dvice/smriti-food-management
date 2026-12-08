@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext.jsx';
+import { isStudentPaymentReturnPath } from '../lib/authNavigation.js';
 import { evaluateRouteAccess, ROLES } from '../lib/roles.js';
 import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
 import ConfigurationUnavailable from '../components/common/ConfigurationUnavailable.jsx';
@@ -33,6 +34,10 @@ export default function ProtectedRoute({
   );
 
   if (!decision.allowed) {
+    const returnPath = location.pathname + location.search;
+    if (isStudentPaymentReturnPath(returnPath)) {
+      return <Navigate to="/student/sign-in" state={{ from: returnPath }} replace />;
+    }
     if (decision.reason === 'UNAUTHENTICATED' || decision.reason === 'ACCOUNT_INACTIVE') {
       const signInPath = location.pathname.startsWith('/admin')
         ? '/admin'

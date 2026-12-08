@@ -20,6 +20,11 @@ test('QR payload signing, verification, tamper rejection, and expiry enforcement
   const expiresAtMs = nowMs + 3600 * 1000;
 
   const rawQr = await buildSignedQrPayload({ tokenId, orderId, nonce, expiresAtMs, secret });
+  // Reopening a ticket signs the same persistent inputs and must yield identical bytes.
+  assert.equal(
+    await buildSignedQrPayload({ tokenId, orderId, nonce, expiresAtMs, secret }),
+    rawQr
+  );
 
   // QR payload never embeds raw nonce or DB token_hash
   assert.ok(!rawQr.includes(nonce));
@@ -30,6 +35,7 @@ test('QR payload signing, verification, tamper rejection, and expiry enforcement
   const parsed = parseRawQrString(rawQr);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.tokenId, tokenId);
+  assert.equal(parsed.orderId, orderId);
 
   const valid = await verifySignedQrPayload({
     rawQr,
@@ -128,4 +134,21 @@ test('order-specific QR confirmation checks the selected order inside the locked
   assert.match(edgeFunction, /expectedOrderId \? 'confirm_pickup_qr_for_order' : 'confirm_pickup_qr'/);
   assert.match(verifyFunction, /qrRow\.order_id !== expectedOrderId/);
   assert.match(frontendService, /expected_order_id: expectedOrderId/);
+});
+
+test('inspection is read-only, scoped to verified paid orders, and separate from strict pickup', () => {
+  const migration = fs.readFileSync(path.join(ROOT, 'supabase/migrations/202612080001_read_only_order_qr_inspection.sql'), 'utf8');
+  assert.match(migration, /STABLE/);
+  assert.match(migration, /v_order\.shop_id IS DISTINCT FROM p_shop_id/);
+  assert.match(migration, /v_order\.id <> p_expected_order_id/);
+  assert.match(migration, /status = 'PAID' AND verified_at IS NOT NULL/);
+  assert.match(migration, /NOT IN \('NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'\)/);
+  assert.doesNotMatch(migration, /\b(?:INSERT INTO|UPDATE|DELETE FROM|FOR UPDATE|confirm_pickup_qr)\b/i);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.inspect_order_qr\(TEXT, UUID, UUID\) FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.inspect_order_qr\(TEXT, UUID, UUID\) TO service_role/);
+  const edge = fs.readFileSync(path.join(ROOT, 'supabase/functions/qr-verify/index.ts'), 'utf8');
+  assert.match(edge, /if \(!authorized\)[\s\S]*?if \(!sigCheck\.ok\)[\s\S]*?rpc\('inspect_order_qr'/);
+  assert.match(edge, /rpc\('verify_pickup_qr'/);
+  const ticket = fs.readFileSync(path.join(ROOT, 'frontend/src/pages/student/StudentPages.jsx'), 'utf8');
+  assert.match(ticket, /<QRCodeSVG[\s\S]*?marginSize=\{4\}[\s\S]*?fgColor="#000000" bgColor="#ffffff"/);
 });

@@ -28,9 +28,13 @@ Deno.serve(async (req: Request) => {
       .from('orders')
       .select('id, order_number, customer_token_number, token_business_date, student_id, status, payment_status')
       .eq('id', orderId)
-      .single();
+      .maybeSingle();
 
-    if (orderErr || !order) {
+    if (orderErr) {
+      console.error('Pickup QR order lookup failed', { code: orderErr.code });
+      return jsonResponse({ error: 'QR_ISSUE_FAILED' }, 500);
+    }
+    if (!order) {
       return jsonResponse({ error: 'ORDER_NOT_FOUND' }, 404);
     }
 
@@ -47,9 +51,10 @@ Deno.serve(async (req: Request) => {
 
     const { data: qrRow, error: tokenErr } = await adminClient.rpc('ensure_order_qr_token', {
       p_order_id: order.id
-    });
+    }).single();
 
-    if (tokenErr || !qrRow) {
+    if (tokenErr || !qrRow || qrRow.order_id !== order.id) {
+      console.error('Pickup QR token lookup failed', { code: tokenErr?.code ?? 'INVALID_TOKEN_ROW' });
       return jsonResponse({ error: 'QR_ISSUE_FAILED', message: 'Pickup QR could not be issued.' }, 500);
     }
 
@@ -58,6 +63,12 @@ Deno.serve(async (req: Request) => {
     }
 
     const expiresAtMs = new Date(qrRow.expires_at).getTime();
+    if (!Number.isFinite(expiresAtMs)) {
+      return jsonResponse({ error: 'QR_ISSUE_FAILED' }, 500);
+    }
+    if (expiresAtMs <= Date.now()) {
+      return jsonResponse({ error: 'QR_EXPIRED' }, 409);
+    }
     const qrPayload = await buildSignedQrPayload({
       tokenId: qrRow.id,
       orderId: order.id,

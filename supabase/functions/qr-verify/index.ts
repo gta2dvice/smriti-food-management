@@ -16,6 +16,7 @@ Deno.serve(async (req: Request) => {
     const rawQr = body?.raw_qr;
     const shopId = body?.shop_id;
     const expectedOrderId = body?.expected_order_id || null;
+    const inspect = body?.mode === 'inspect';
 
     if (!rawQr || !shopId) {
       return jsonResponse({ error: 'INVALID_REQUEST', message: 'raw_qr and shop_id are required.' }, 400);
@@ -48,12 +49,15 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: false, outcome: 'INVALID', code: parsed.code }, 400);
     }
 
-    const { data: qrRow } = await adminClient
+    const { data: qrRow, error: tokenError } = await adminClient
       .from('qr_tokens')
       .select('id, order_id, nonce, token_hash')
       .eq('id', parsed.tokenId)
       .maybeSingle();
 
+    if (tokenError) {
+      return jsonResponse({ error: 'VERIFY_FAILED' }, 500);
+    }
     if (!qrRow) {
       return jsonResponse({ ok: false, outcome: 'INVALID', code: 'QR_INVALID' }, 404);
     }
@@ -69,11 +73,26 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: false, outcome: 'INVALID', code: sigCheck.code }, 400);
     }
 
-    if (expectedOrderId && qrRow.order_id !== expectedOrderId) {
+    if (!inspect && expectedOrderId && qrRow.order_id !== expectedOrderId) {
       return jsonResponse({ ok: false, outcome: 'MISMATCH', code: 'QR_ORDER_MISMATCH' }, 409);
     }
 
     const tokenHash = await computeTokenHash(qrRow.id, qrRow.nonce);
+
+    if (inspect) {
+      const { data, error } = await adminClient.rpc('inspect_order_qr', {
+        p_token_hash: tokenHash,
+        p_shop_id: shopId,
+        p_expected_order_id: expectedOrderId
+      });
+      if (error || !data) {
+        console.error('QR inspection failed', { code: error?.code ?? 'NO_RESULT' });
+        return jsonResponse({ error: 'VERIFY_FAILED' }, 500);
+      }
+      const status = data.ok ? 200 : data.outcome === 'WRONG_SHOP' ? 403 : 409;
+      return jsonResponse(data, status);
+    }
+
     const { data: result, error: rpcErr } = await adminClient.rpc('verify_pickup_qr', {
       p_token_hash: tokenHash,
       p_shop_id: shopId

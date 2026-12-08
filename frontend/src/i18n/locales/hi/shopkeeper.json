@@ -77,7 +77,7 @@
     "refundsHeading": "ध्यान देने योग्य रिफंड",
     "historyPrompt": "पिछले ऑर्डर या दैनिक कुल देखना है?",
     "scanForOrder": "ऑर्डर #{{order}} का QR स्कैन करें",
-    "orderMatchRequired": "हैंडओवर पूरा करने के लिए इसी ऑर्डर का पिकअप QR मान्य होगा।",
+    "orderMatchRequired": "इस ऑर्डर का विवरण देखने के लिए इसी ऑर्डर का पिकअप QR स्कैन करें।",
     "connectionLive": "कनेक्टेड",
     "connectionOffline": "ऑफ़लाइन — इंटरनेट जांचें",
     "assignedCounter": "निर्धारित काउंटर",
