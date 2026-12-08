@@ -1,4 +1,28 @@
 {
+  "operations": {
+    "title": "कैंटीन संचालन",
+    "canteens": "कैंटीन प्रबंधन",
+    "selectCanteen": "कैंटीन",
+    "inactive": "निष्क्रिय",
+    "noCanteens": "कोई कैंटीन नहीं मिली।",
+    "financial": "वित्तीय विश्लेषण · आज",
+    "netCollected": "कुल शुद्ध प्राप्ति",
+    "refunds": "रिफंड",
+    "kitchen": "रसोई का वर्तमान कार्यभार",
+    "preparing": "तैयारी की कतार में",
+    "pickup": "पिकअप के इंतज़ार में",
+    "sustainability": "भोजन बचत · सभी कैंटीन",
+    "unitsSold": "बची हुई बिकी इकाइयाँ",
+    "studentSavings": "छात्रों की बचत",
+    "email": "टिकट ईमेल · पिछले 24 घंटे",
+    "noEmailActivity": "कोई ईमेल गतिविधि नहीं",
+    "security": "सुरक्षा और ऑडिट · पिछले 24 घंटे",
+    "auditEvents": "दर्ज ऑडिट गतिविधियाँ",
+    "settings": "प्लेटफ़ॉर्म सेटिंग्स",
+    "enableEmail": "इस कैंटीन के लिए पिकअप टिकट ईमेल चालू करें",
+    "saveFailed": "सेटिंग सेव नहीं हो सकी।",
+    "unavailable": "डेटा उपलब्ध नहीं है।"
+  },
   "dashboard": {
     "navigationLabel": "एडमिन नेविगेशन",
     "account": "खाता",

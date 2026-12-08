@@ -1,0 +1,56 @@
+const {PGlite}=require(process.env.TEST_MODULES+'/@electric-sql/pglite');
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+(async()=>{
+ const db=new PGlite();
+ await db.exec(`
+ CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+ CREATE SCHEMA auth;
+ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE SQL STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+ CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz);
+ CREATE TABLE public.users(id uuid PRIMARY KEY,role text,is_active boolean);
+ CREATE TABLE public.shops(id uuid PRIMARY KEY,is_active boolean);
+ CREATE TABLE public.orders(id uuid PRIMARY KEY,student_id uuid,shop_id uuid,status text,payment_status text);
+ CREATE TABLE public.payments(order_id uuid,status text,verified_at timestamptz);
+ CREATE TABLE public.qr_tokens(order_id uuid,status text,expires_at timestamptz);
+ CREATE FUNCTION public.current_user_role() RETURNS text LANGUAGE SQL STABLE SECURITY DEFINER AS $$ SELECT role FROM public.users WHERE id=auth.uid() AND is_active $$;
+ CREATE FUNCTION public.is_super_admin() RETURNS boolean LANGUAGE SQL STABLE AS $$ SELECT coalesce(public.current_user_role()='SUPER_ADMIN',false) $$;
+ GRANT USAGE ON SCHEMA auth TO authenticated;
+ `);
+ await db.exec(fs.readFileSync('supabase/migrations/202612080009_pickup_ticket_email.sql','utf8'));
+ const uid=n=>'00000000-0000-4000-8000-00000000000'+n;
+ const [student,other,shop,order]=[1,2,3,4].map(uid);
+ await db.exec(`INSERT INTO public.users VALUES ('${student}','STUDENT',TRUE),('${other}','STUDENT',TRUE);
+ INSERT INTO auth.users VALUES ('${student}','fixture@example.test',NULL);
+ INSERT INTO public.shops VALUES ('${shop}',TRUE,TRUE);
+ INSERT INTO public.orders VALUES ('${order}','${student}','${shop}','PENDING_PAYMENT','UNPAID');
+ INSERT INTO public.payments VALUES ('${order}','PAID',now());
+ INSERT INTO public.qr_tokens VALUES ('${order}','ACTIVE',now()+interval '1 hour');`);
+ async function request(user,automatic=false){
+  return (await db.query('SELECT public.request_pickup_ticket_email($1,$2,$3) AS status',[order,user,automatic])).rows[0].status;
+ }
+ assert.equal(await request(student),'INELIGIBLE');
+ await db.exec("UPDATE public.orders SET status='NEW',payment_status='PAID'");
+ assert.equal(await request(student),'INELIGIBLE');
+ await db.exec("UPDATE auth.users SET email_confirmed_at=now(); UPDATE public.orders SET payment_status='UNPAID'; UPDATE public.orders SET payment_status='PAID'");
+ assert.equal(await request(other),'INELIGIBLE');
+ assert.equal(await request(student),'RATE_LIMITED');
+ assert.equal(await request(student,true),'QUEUED');
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM public.pickup_ticket_emails')).rows[0].n,1);
+ const [claimed]= (await db.query('SELECT * FROM public.claim_pickup_ticket_emails()')).rows;
+ assert.equal(claimed.recipient,'fixture@example.test');
+ assert.equal((await db.query('SELECT * FROM public.claim_pickup_ticket_emails()')).rows.length,0);
+ await db.exec("UPDATE public.pickup_ticket_emails SET updated_at=now()-interval '3 minutes'");
+ const [retry]=(await db.query('SELECT * FROM public.claim_pickup_ticket_emails()')).rows;
+ assert.equal(retry.id,claimed.id);
+ assert.equal(retry.attempt,2);
+ await db.exec(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub','${other}',false)`);
+ assert.equal((await db.query('SELECT status FROM public.pickup_ticket_emails')).rows.length,0);
+ await assert.rejects(db.query('SELECT * FROM public.claim_pickup_ticket_emails()'),/permission denied/);
+ await assert.rejects(db.query('SELECT * FROM public.get_pickup_ticket_email_counts()'),/Forbidden/);
+ await db.query('SELECT set_config($1,$2,false)',['request.jwt.claim.sub',student]);
+ assert.equal((await db.query('SELECT status FROM public.pickup_ticket_emails')).rows.length,1);
+ await assert.rejects(db.query('SELECT student_id FROM public.pickup_ticket_emails'),/permission denied/);
+ await db.close();
+ console.log('Email migration and local queue, deduplication, cooldown, retry, eligibility and RLS verified');
+})().catch(e=>{console.error(e);process.exitCode=1;});

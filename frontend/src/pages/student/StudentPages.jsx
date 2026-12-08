@@ -1,3 +1,5 @@
+import StudentMenuShortcuts from '../../components/student/StudentMenuShortcuts.jsx';
+import PickupTicketEmail from '../../components/student/PickupTicketEmail.jsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -240,6 +242,7 @@ export function StudentMenuPage({ publicMode = false }) {
   const [workloads, setWorkloads] = useState({});
   const [workloadUpdatedAt, setWorkloadUpdatedAt] = useState('');
   const [workloadUnavailable, setWorkloadUnavailable] = useState(false);
+  const [openFeature, setOpenFeature] = useState(null);
   const [quickBreakLimit, setQuickBreakLimit] = useState('any');
   const [budgetChoice, setBudgetChoice] = useState('none');
   const [customBudget, setCustomBudget] = useState('');
@@ -365,18 +368,24 @@ export function StudentMenuPage({ publicMode = false }) {
     const inCart = cartItems.find((entry) => entry.id === item.id)?.quantity || 0;
     return stock === Number.POSITIVE_INFINITY || stock > inCart;
   }), [cartItems, filteredItems, isPublic]);
-  const quickBreakItems = useMemo(
-    () => getQuickBreakRecommendations(recommendationItems, quickBreakLimit, activeWorkload).slice(0, 4),
-    [activeWorkload, quickBreakLimit, recommendationItems]
-  );
   const budgetLimitPaise = budgetChoice === 'custom'
     ? (customBudget.trim() === '' ? null : Math.round(Number(customBudget) * 100))
     : ({ 3000: 3000, 5000: 5000, 10000: 10000, 15000: 15000 }[budgetChoice] ?? null);
-  const budgetCombinations = useMemo(() => budgetLimitPaise == null ? [] : getBudgetCombinations(
+  const timeMatches = useMemo(
+    () => quickBreakLimit === 'any' ? filteredItems : getQuickBreakRecommendations(filteredItems, quickBreakLimit, activeWorkload),
+    [activeWorkload, filteredItems, quickBreakLimit]
+  );
+  const validBudget = Number.isFinite(budgetLimitPaise) && budgetLimitPaise > 0;
+  const menuItems = validBudget
+    ? timeMatches.filter((item) => item.is_available && item.price_paise <= budgetLimitPaise - totals.subtotalPaise)
+    : timeMatches;
+  const quickBreakItems = menuItems.filter((item) => recommendationItems.includes(item)).slice(0, 4);
+  const visibleOffers = surplusOffers.filter((offer) => !selectedShopId || offer.shop_id === selectedShopId);
+  const budgetCombinations = useMemo(() => !validBudget ? [] : getBudgetCombinations(
     recommendationItems,
     budgetLimitPaise,
     { cartTotalPaise: totals.subtotalPaise, workload: activeWorkload, timeLimit: quickBreakLimit }
-  ), [activeWorkload, budgetLimitPaise, recommendationItems, quickBreakLimit, totals.subtotalPaise]);
+  ), [activeWorkload, budgetLimitPaise, recommendationItems, quickBreakLimit, totals.subtotalPaise, validBudget]);
 
   function addSuggestedItem(item) {
     const stock = getAvailableStock(item, isPublic);
@@ -424,7 +433,7 @@ export function StudentMenuPage({ publicMode = false }) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3 sm:space-y-4">
       {shops.length > 0 && (
         <section className="flex min-h-14 items-center rounded-xl border border-stone-200 bg-white px-4 py-2.5 sm:px-5">
           <ShopSelector
@@ -440,141 +449,57 @@ export function StudentMenuPage({ publicMode = false }) {
         </section>
       )}
 
-      {publicMode && (
-        <section className="flex min-h-40 items-center justify-between gap-4 overflow-hidden rounded-2xl bg-emerald-900 px-4 py-5 text-white sm:min-h-48 sm:gap-8 sm:px-8 sm:py-7 lg:px-10">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold tracking-wide text-emerald-100 sm:text-sm">{t('student:public.eyebrow')}</p>
-            <h1 className="mt-2 max-w-3xl break-words text-xl font-bold leading-tight tracking-tight sm:text-3xl lg:text-4xl">
-            {t('student:public.welcomeTitle')}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-emerald-50 sm:mt-3 sm:text-base sm:leading-7">
-              {t('student:public.welcomeSubtitle')}
-            </p>
-            <p className="mt-1.5 text-sm font-medium leading-5 text-emerald-100 sm:mt-2 sm:text-base">
-              {t('student:public.welcomeSupportingLine')}
-            </p>
-          </div>
-          <img
-            src="/images/menu/canteen-assortment.jpg"
-            alt={t('student:public.welcomeImageAlt')}
-            className="aspect-square w-20 shrink-0 rounded-xl object-cover sm:w-36 sm:rounded-2xl lg:w-44"
-            width="507"
-            height="328"
-            decoding="async"
-          />
-        </section>
-      )}
-
       {selectedShopId && (
-        <section aria-live="polite" className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-emerald-950 sm:text-lg">{t('student:smart.liveTitle')}</h2>
-              <p className="mt-1 text-sm leading-5 text-emerald-950">{t(`student:smart.level.${activeWorkload?.workload_level || 'UNAVAILABLE'}`)}</p>
-            </div>
-            {workloadUpdatedAt && <p className="text-xs font-medium text-emerald-950">{t('student:smart.updated', { time: formatDateTimeIST(workloadUpdatedAt, i18n.language) })}</p>}
-          </div>
-          {workloadUnavailable || !activeWorkload ? (
-            <p className="mt-3 text-sm text-emerald-950">{t('student:smart.unavailable')}</p>
-          ) : (
-            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold text-emerald-950">
-              <span>{t('student:smart.preparingOrders', { count: formatNumber(activeWorkload.prep_order_count, i18n.language) })}</span>
-              <span>{t('student:smart.pickupOrders', { count: formatNumber(activeWorkload.pickup_order_count, i18n.language) })}</span>
-              {activeWorkload.estimate_available && activeWorkload.wait_min_minutes != null
-                ? <span>{t('student:smart.waitRange', { min: formatNumber(activeWorkload.wait_min_minutes, i18n.language), max: formatNumber(activeWorkload.wait_max_minutes, i18n.language) })}</span>
-                : <span>{t('student:smart.waitUnavailable')}</span>}
-              {activeWorkload.historical_sample_count >= 5 && activeWorkload.historical_avg_prep_minutes != null && <span>{t('student:smart.historicalAverage', { minutes: formatNumber(activeWorkload.historical_avg_prep_minutes, i18n.language) })}</span>}
-              <span className="text-xs font-medium">{t('student:smart.digitalActivityOnly')}</span>
-            </div>
-          )}
+        <section className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-950" aria-live="polite">
+          <h2 className="text-sm font-bold">{t('student:smart.liveTitle')}</h2>
+          <p className="text-sm">
+            {workloadUnavailable || !activeWorkload ? t('student:smart.unavailable') : (
+              <>
+                {t(`student:smart.level.${activeWorkload.workload_level}`)} · {activeWorkload.estimate_available && activeWorkload.wait_min_minutes != null
+                  ? t('student:smart.waitRange', { min: formatNumber(activeWorkload.wait_min_minutes, i18n.language), max: formatNumber(activeWorkload.wait_max_minutes, i18n.language) })
+                  : t('student:smart.waitUnavailable')}
+              </>
+            )}
+          </p>
+          {workloadUpdatedAt && !workloadUnavailable && <span className="sr-only">{t('student:smart.updated', { time: formatDateTimeIST(workloadUpdatedAt, i18n.language) })}</span>}
         </section>
       )}
 
-      <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-stone-950 sm:text-lg">{t('student:smart.title')}</h2>
-            <p className="mt-1 text-sm leading-5 text-stone-600">{t('student:smart.subtitle')}</p>
-          </div>
-          <label className="text-sm font-semibold text-stone-800">
-            {t('student:smart.timeLabel')}
-            <select value={quickBreakLimit} onChange={(event) => setQuickBreakLimit(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 text-base sm:w-52">
-              {['5', '10', '15', '20', '30', 'any'].map((value) => <option key={value} value={value}>{value === 'any' ? t('student:smart.noLimit') : t('student:smart.minutes', { count: value })}</option>)}
-            </select>
-          </label>
-          <label className="text-sm font-semibold text-stone-800">
-            {t('student:smart.budgetLabel')}
-            <select value={budgetChoice} onChange={(event) => setBudgetChoice(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 text-base sm:w-48">
-              <option value="none">{t('student:smart.noBudget')}</option>
-              {[3000, 5000, 10000, 15000].map((paise) => <option key={paise} value={String(paise)}>{t('student:smart.underBudget', { amount: formatCurrencyPaise(paise, i18n.language) })}</option>)}
-              <option value="custom">{t('student:smart.customBudget')}</option>
-            </select>
-          </label>
-          {budgetChoice === 'custom' && <label className="w-full max-w-40 text-sm font-semibold text-stone-800">{t('student:smart.customAmount')}<input type="number" min="1" step="1" value={customBudget} onChange={(event) => setCustomBudget(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>}
-        </div>
+      <StudentMenuShortcuts
+        openFeature={openFeature}
+        onToggle={(feature) => setOpenFeature((current) => current === feature ? null : feature)}
+        quickBreakLimit={quickBreakLimit}
+        setQuickBreakLimit={setQuickBreakLimit}
+        budgetChoice={budgetChoice}
+        setBudgetChoice={setBudgetChoice}
+        customBudget={customBudget}
+        setCustomBudget={setCustomBudget}
+        budgetLimitPaise={validBudget ? budgetLimitPaise : null}
+      />
 
-        {quickBreakLimit !== 'any' && (
-          <div className="mt-4 border-t border-stone-100 pt-4">
-            <h3 className="text-sm font-bold text-stone-900">{t('student:smart.quickTitle')}</h3>
-            {workloadUnavailable || !activeWorkload?.estimate_available ? (
-              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.estimateUnavailable')}</p>
-            ) : quickBreakItems.length === 0 ? (
-              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.noQuickItems')}</p>
-            ) : (
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {quickBreakItems.map((item) => {
-                  const estimate = getPreparationEstimate(item, activeWorkload);
-                  return <li key={item.id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{getLocalizedText(item, 'name_en', 'name_hi', i18n.language)}</p><p className="mt-1 text-xs font-medium text-stone-600">{t('student:smart.estimateRange', { min: formatNumber(estimate.min, i18n.language), max: formatNumber(estimate.max, i18n.language) })}</p></div><button type="button" onClick={() => addSuggestedItem(item)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('orders:cart.addToCart')}</button></li>;
-                })}
-              </ul>
-            )}
+      {openFeature === 'saveFood' && (
+        <section id="student-feature-saveFood" aria-labelledby="savefood-heading" className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div><p className="text-xs font-bold uppercase tracking-wide text-amber-900">{t('student:offers.eyebrow')}</p><h2 id="savefood-heading" className="mt-1 text-lg font-bold text-stone-950 sm:text-xl">{t('student:offers.title')}</h2><p className="mt-1 text-sm leading-5 text-stone-700">{t('student:offers.description')}</p></div>
+            <p className="text-sm font-semibold text-amber-950">{t('student:offers.sustainability')}</p>
           </div>
-        )}
-
-        {budgetChoice !== 'none' && (
-          <div className="mt-4 border-t border-stone-100 pt-4">
-            <h3 className="text-sm font-bold text-stone-900">{t('student:smart.budgetTitle')}</h3>
-            {budgetLimitPaise == null || !Number.isFinite(budgetLimitPaise) ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.enterBudget')}</p> : budgetCombinations.length === 0 ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.noBudgetMatches')}</p> : (
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {budgetCombinations.map((combo) => <li key={combo.items.map((item) => item.id).join(':')} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{combo.items.map((item) => getLocalizedText(item, 'name_en', 'name_hi', i18n.language)).join(' + ')}</p><p className="mt-1 text-sm font-bold text-emerald-900">{formatCurrencyPaise(combo.totalPaise, i18n.language)}</p></div><button type="button" onClick={() => addSuggestedCombination(combo)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('student:smart.addCombo')}</button></li>)}
-              </ul>
-            )}
-          </div>
-        )}
-      </section>
-
-      {(foodPolls.length > 0 || pollError) && (
-        <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
-          <h2 className="text-base font-bold text-stone-950 sm:text-lg">{t('student:polls.title')}</h2>
-          <p className="mt-1 text-sm leading-5 text-stone-600">{t('student:polls.description')}</p>
-          {pollError ? <p role="status" className="mt-3 text-sm text-stone-600">{t('student:polls.loadError')}</p> : (
-            <div className="mt-3 grid gap-3 lg:grid-cols-2">
-              {foodPolls.map((poll) => {
-                const voted = Boolean(poll.my_vote_option_id);
-                const selectedOption = selectedPollOptions[poll.id] || '';
-                return <article key={poll.id} className="rounded-lg border border-stone-200 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="font-bold leading-6 text-stone-950">{getLocalizedText(poll, 'question_en', 'question_hi', i18n.language)}</h3>
-                    <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-700">{t('student:polls.voteCount', { count: formatNumber(poll.total_votes || 0, i18n.language) })}</span>
+          {surplusFeedback && <p role="status" className="mt-3 text-sm font-medium text-stone-800">{surplusFeedback}</p>}
+          {surplusError ? <p role="status" className="mt-3 text-sm text-stone-700">{t('student:offers.loadError')}</p> : visibleOffers.length === 0 ? <p className="mt-2 text-sm">{t('student:shortcuts.emptyOffers')}</p> : (
+            <div tabIndex={0} role="region" aria-labelledby="savefood-heading"
+              className="mt-3 grid max-h-[45vh] gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              {visibleOffers.map((offer) => {
+                const image = offer.image_url || getDemoMenuImage(offer.name_en);
+                const currentQty = cartItems.find((cartItem) => cartItem.id === offer.food_item_id)?.quantity || 0;
+                return <article key={offer.id} className="overflow-hidden rounded-xl border border-amber-200 bg-white">
+                  {image && <img src={image} alt={getLocalizedText(offer, 'name_en', 'name_hi', i18n.language)} loading="lazy" decoding="async" className="aspect-[4/3] w-full object-cover" />}
+                  <div className="p-4">
+                    <h3 className="break-words font-bold text-stone-950">{getLocalizedText(offer, 'name_en', 'name_hi', i18n.language)}</h3>
+                    {(offer.description_en || offer.description_hi) && <p className="mt-1 text-sm leading-5 text-stone-600">{getLocalizedText(offer, 'description_en', 'description_hi', i18n.language)}</p>}
+                    <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-lg font-extrabold text-emerald-900">{formatCurrencyPaise(offer.discounted_price_paise, i18n.language)}</span><span className="text-sm text-stone-500 line-through">{formatCurrencyPaise(offer.original_price_paise, i18n.language)}</span><span className="text-xs font-bold text-emerald-900">{t('student:offers.save', { amount: formatCurrencyPaise(offer.savings_paise, i18n.language) })}</span></div>
+                    <p className="mt-2 text-sm font-semibold text-stone-700">{t('student:offers.quantityRemaining', { count: formatNumber(offer.remaining_quantity, i18n.language) })}</p>
+                    <p className="mt-1 text-xs text-stone-600">{t('student:offers.deadline', { time: formatDateTimeIST(offer.collection_deadline, i18n.language) })}</p>
+                    <button type="button" onClick={() => handleAddSurplusOffer(offer)} className="mt-3 min-h-11 w-full rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white">{currentQty > 0 ? t('student:offers.inCart', { count: formatNumber(currentQty, i18n.language) }) : t('orders:cart.addToCart')}</button>
                   </div>
-                  <ul className="mt-3 space-y-2">
-                    {(poll.options || []).map((option) => {
-                      const count = Number(option.votes || 0);
-                      const percentage = poll.total_votes ? Math.round(count * 100 / poll.total_votes) : 0;
-                      return <li key={option.id}>
-                        <label className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 ${selectedOption === option.id && !voted ? 'border-emerald-700 bg-emerald-50' : 'border-stone-200'}`}>
-                          <input type="radio" name={`poll-${poll.id}`} value={option.id} disabled={voted || pollBusyId === poll.id || profile?.role === ROLES.STUDENT && !poll.is_open} checked={voted ? poll.my_vote_option_id === option.id : selectedOption === option.id} onChange={() => setSelectedPollOptions((previous) => ({ ...previous, [poll.id]: option.id }))} className="h-4 w-4 accent-emerald-800" />
-                          <span className="min-w-0 flex-1 break-words text-sm font-medium text-stone-900">{getLocalizedText(option, 'name_en', 'name_hi', i18n.language)}</span>
-                          {(voted || !poll.is_open) && <span className="shrink-0 text-xs font-semibold text-stone-600">{formatNumber(count, i18n.language)} · {formatNumber(percentage, i18n.language)}%</span>}
-                        </label>
-                      </li>;
-                    })}
-                  </ul>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    {profile?.role === ROLES.STUDENT ? <button type="button" disabled={!poll.is_open || voted || !selectedOption || pollBusyId === poll.id} onClick={() => handlePollVote(poll.id)} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{pollBusyId === poll.id ? t('common:saving') : voted ? t('student:polls.voted') : t('student:polls.vote')}</button> : <button type="button" onClick={() => navigate('/student/sign-in', { state: { from: `${location.pathname}${location.search}` } })} className="min-h-11 rounded-lg border border-emerald-800 px-4 text-sm font-semibold text-emerald-900">{t('student:polls.signInToVote')}</button>}
-                    {poll.closes_at && <span className="text-xs text-stone-600">{t('student:polls.closes', { time: formatDateTimeIST(poll.closes_at, i18n.language) })}</span>}
-                  </div>
-                  <p className="mt-2 text-xs leading-5 text-stone-600">{t('student:polls.noPromise')}</p>
                 </article>;
               })}
             </div>
@@ -636,6 +561,39 @@ export function StudentMenuPage({ publicMode = false }) {
           </div>
         </div>
 
+        {(quickBreakLimit !== 'any' || budgetChoice !== 'none') && !loading && (
+          <section className="rounded-xl border border-stone-200 bg-white px-3 pb-3">
+        {quickBreakLimit !== 'any' && (
+          <div className="mt-4 border-t border-stone-100 pt-4">
+            <h3 className="text-sm font-bold text-stone-900">{t('student:smart.quickTitle')}</h3>
+            {workloadUnavailable || !activeWorkload?.estimate_available ? (
+              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.estimateUnavailable')}</p>
+            ) : quickBreakItems.length === 0 ? (
+              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.noQuickItems')}</p>
+            ) : (
+              <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {quickBreakItems.map((item) => {
+                  const estimate = getPreparationEstimate(item, activeWorkload);
+                  return <li key={item.id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{getLocalizedText(item, 'name_en', 'name_hi', i18n.language)}</p><p className="mt-1 text-xs font-medium text-stone-600">{t('student:smart.estimateRange', { min: formatNumber(estimate.min, i18n.language), max: formatNumber(estimate.max, i18n.language) })}</p></div><button type="button" onClick={() => addSuggestedItem(item)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('orders:cart.addToCart')}</button></li>;
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {budgetChoice !== 'none' && (
+          <div className="mt-4 border-t border-stone-100 pt-4">
+            <h3 className="text-sm font-bold text-stone-900">{t('student:smart.budgetTitle')}</h3>
+            {budgetLimitPaise == null || !Number.isFinite(budgetLimitPaise) ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.enterBudget')}</p> : budgetCombinations.length === 0 ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.noBudgetMatches')}</p> : (
+              <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {budgetCombinations.map((combo) => <li key={combo.items.map((item) => item.id).join(':')} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{combo.items.map((item) => getLocalizedText(item, 'name_en', 'name_hi', i18n.language)).join(' + ')}</p><p className="mt-1 text-sm font-bold text-emerald-900">{formatCurrencyPaise(combo.totalPaise, i18n.language)}</p></div><button type="button" onClick={() => addSuggestedCombination(combo)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('student:smart.addCombo')}</button></li>)}
+              </ul>
+            )}
+          </div>
+        )}
+          </section>
+        )}
+
         {loading ? (
           <LoadingState label={t('common:loading')} variant="menu" />
         ) : menuError ? (
@@ -645,7 +603,7 @@ export function StudentMenuPage({ publicMode = false }) {
           </div>
         ) : shops.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{t('student:menu.noShops')}</div>
-        ) : filteredItems.length === 0 ? (
+        ) : menuItems.length === 0 ? (
           <div className="flex flex-col items-start gap-3 rounded-xl border border-stone-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <p className="text-sm leading-6 text-stone-700">{t('menu:student.noItems')}</p>
             {(searchQuery || selectedCategoryId !== 'ALL') && (
@@ -660,7 +618,7 @@ export function StudentMenuPage({ publicMode = false }) {
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredItems.map((item) => {
+            {menuItems.map((item) => {
               const availableStock = getAvailableStock(item, isPublic);
               const isOrderable =
                 item.is_available && (isPublic || !item.track_inventory || availableStock > 0);
@@ -757,34 +715,45 @@ export function StudentMenuPage({ publicMode = false }) {
         )}
       </section>
 
-      {(surplusOffers.length > 0 || surplusError) && (
-        <section aria-labelledby="savefood-heading" className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div><p className="text-xs font-bold uppercase tracking-wide text-amber-900">{t('student:offers.eyebrow')}</p><h2 id="savefood-heading" className="mt-1 text-lg font-bold text-stone-950 sm:text-xl">{t('student:offers.title')}</h2><p className="mt-1 text-sm leading-5 text-stone-700">{t('student:offers.description')}</p></div>
-            <p className="text-sm font-semibold text-amber-950">{t('student:offers.sustainability')}</p>
-          </div>
-          {surplusFeedback && <p role="status" className="mt-3 text-sm font-medium text-stone-800">{surplusFeedback}</p>}
-          {surplusError ? <p role="status" className="mt-3 text-sm text-stone-700">{t('student:offers.loadError')}</p> : (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {surplusOffers.filter((offer) => !selectedShopId || offer.shop_id === selectedShopId).map((offer) => {
-                const image = offer.image_url || getDemoMenuImage(offer.name_en);
-                const currentQty = cartItems.find((cartItem) => cartItem.id === offer.food_item_id)?.quantity || 0;
-                return <article key={offer.id} className="overflow-hidden rounded-xl border border-amber-200 bg-white">
-                  {image && <img src={image} alt={getLocalizedText(offer, 'name_en', 'name_hi', i18n.language)} loading="lazy" decoding="async" className="aspect-[4/3] w-full object-cover" />}
-                  <div className="p-4">
-                    <h3 className="break-words font-bold text-stone-950">{getLocalizedText(offer, 'name_en', 'name_hi', i18n.language)}</h3>
-                    {(offer.description_en || offer.description_hi) && <p className="mt-1 text-sm leading-5 text-stone-600">{getLocalizedText(offer, 'description_en', 'description_hi', i18n.language)}</p>}
-                    <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-lg font-extrabold text-emerald-900">{formatCurrencyPaise(offer.discounted_price_paise, i18n.language)}</span><span className="text-sm text-stone-500 line-through">{formatCurrencyPaise(offer.original_price_paise, i18n.language)}</span><span className="text-xs font-bold text-emerald-900">{t('student:offers.save', { amount: formatCurrencyPaise(offer.savings_paise, i18n.language) })}</span></div>
-                    <p className="mt-2 text-sm font-semibold text-stone-700">{t('student:offers.quantityRemaining', { count: formatNumber(offer.remaining_quantity, i18n.language) })}</p>
-                    <p className="mt-1 text-xs text-stone-600">{t('student:offers.deadline', { time: formatDateTimeIST(offer.collection_deadline, i18n.language) })}</p>
-                    <button type="button" onClick={() => handleAddSurplusOffer(offer)} className="mt-3 min-h-11 w-full rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white">{currentQty > 0 ? t('student:offers.inCart', { count: formatNumber(currentQty, i18n.language) }) : t('orders:cart.addToCart')}</button>
+      {(foodPolls.length > 0 || pollError) && (
+        <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+          <h2 className="text-base font-bold text-stone-950 sm:text-lg">{t('student:polls.title')}</h2>
+          <p className="mt-1 text-sm leading-5 text-stone-600">{t('student:polls.description')}</p>
+          {pollError ? <p role="status" className="mt-3 text-sm text-stone-600">{t('student:polls.loadError')}</p> : (
+            <div className="mt-3 grid gap-3 lg:grid-cols-2">
+              {foodPolls.map((poll) => {
+                const voted = Boolean(poll.my_vote_option_id);
+                const selectedOption = selectedPollOptions[poll.id] || '';
+                return <article key={poll.id} className="rounded-lg border border-stone-200 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="font-bold leading-6 text-stone-950">{getLocalizedText(poll, 'question_en', 'question_hi', i18n.language)}</h3>
+                    <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-700">{t('student:polls.voteCount', { count: formatNumber(poll.total_votes || 0, i18n.language) })}</span>
                   </div>
+                  <ul className="mt-3 space-y-2">
+                    {(poll.options || []).map((option) => {
+                      const count = Number(option.votes || 0);
+                      const percentage = poll.total_votes ? Math.round(count * 100 / poll.total_votes) : 0;
+                      return <li key={option.id}>
+                        <label className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 ${selectedOption === option.id && !voted ? 'border-emerald-700 bg-emerald-50' : 'border-stone-200'}`}>
+                          <input type="radio" name={`poll-${poll.id}`} value={option.id} disabled={voted || pollBusyId === poll.id || profile?.role === ROLES.STUDENT && !poll.is_open} checked={voted ? poll.my_vote_option_id === option.id : selectedOption === option.id} onChange={() => setSelectedPollOptions((previous) => ({ ...previous, [poll.id]: option.id }))} className="h-4 w-4 accent-emerald-800" />
+                          <span className="min-w-0 flex-1 break-words text-sm font-medium text-stone-900">{getLocalizedText(option, 'name_en', 'name_hi', i18n.language)}</span>
+                          {(voted || !poll.is_open) && <span className="shrink-0 text-xs font-semibold text-stone-600">{formatNumber(count, i18n.language)} · {formatNumber(percentage, i18n.language)}%</span>}
+                        </label>
+                      </li>;
+                    })}
+                  </ul>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    {profile?.role === ROLES.STUDENT ? <button type="button" disabled={!poll.is_open || voted || !selectedOption || pollBusyId === poll.id} onClick={() => handlePollVote(poll.id)} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{pollBusyId === poll.id ? t('common:saving') : voted ? t('student:polls.voted') : t('student:polls.vote')}</button> : <button type="button" onClick={() => navigate('/student/sign-in', { state: { from: `${location.pathname}${location.search}` } })} className="min-h-11 rounded-lg border border-emerald-800 px-4 text-sm font-semibold text-emerald-900">{t('student:polls.signInToVote')}</button>}
+                    {poll.closes_at && <span className="text-xs text-stone-600">{t('student:polls.closes', { time: formatDateTimeIST(poll.closes_at, i18n.language) })}</span>}
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-stone-600">{t('student:polls.noPromise')}</p>
                 </article>;
               })}
             </div>
           )}
         </section>
       )}
+
     </div>
   );
 }
@@ -1468,6 +1437,20 @@ export function StudentOrdersPage() {
   });
   const orderGroups = useMemo(() => splitStudentOrdersByTab(orders), [orders]);
   const visibleOrders = activeOrderTab === 'history' ? orderGroups.history : orderGroups.active;
+  const pickupOrderId = searchParams.get('pickup_order_id');
+  const pickupOrderTab = orderGroups.active.some((order) => order.id === pickupOrderId) ? 'active'
+    : orderGroups.history.some((order) => order.id === pickupOrderId) ? 'history' : null;
+
+  useEffect(() => {
+    if (!pickupOrderTab) return;
+    setActiveOrderTab(pickupOrderTab);
+    const frame = window.requestAnimationFrame(() => {
+      const orderCard = document.getElementById(`pickup-order-${pickupOrderId}`);
+      orderCard?.focus({ preventScroll: true });
+      orderCard?.scrollIntoView({ block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pickupOrderId, pickupOrderTab]);
 
   return (
     <div className="space-y-5">
@@ -1567,7 +1550,7 @@ export function StudentOrdersPage() {
                 {t(`orders:student.${activeOrderTab === 'active' ? 'noActiveOrders' : 'noOrderHistory'}`)}
               </div>
             ) : visibleOrders.map((order) => (
-              <article key={order.id} className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
+              <article key={order.id} id={`pickup-order-${order.id}`} tabIndex={-1} className="scroll-mt-20 space-y-3 rounded-xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
                 <header className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">{t('orders:student.orderToken')}</p>
@@ -1641,6 +1624,10 @@ export function StudentOrdersPage() {
                     >
                       {qrState[order.id]?.open ? t('qr:student.hideQrBtn') : t('qr:student.showQrBtn')}
                     </button>
+
+                    {['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) && (
+                      <PickupTicketEmail orderId={order.id} shopId={order.shop_id} />
+                    )}
 
                     {qrState[order.id]?.open && (
                       <section aria-label={t('qr:student.ticketTitle')} className="qr-code-surface mt-3 rounded-xl p-4 sm:p-6">

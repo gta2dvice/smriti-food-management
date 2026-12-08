@@ -89,9 +89,9 @@ export function getKitchenPrepSummary(orders = [], language = 'en') {
       const name = language === 'hi' ? (hindiName || englishName) : (englishName || hindiName);
       const quantity = Number(item?.quantity);
       if (!name || !Number.isFinite(quantity) || quantity <= 0) continue;
-      const key = item?.menu_item_id || `${name.toLocaleLowerCase()}`;
+      const key = item.food_item_id || item.menu_item_id || name.toLocaleLowerCase();
       const existing = grouped.get(key);
-      grouped.set(key, { name, quantity: (existing?.quantity || 0) + quantity });
+      grouped.set(key, { key, name, quantity: (existing?.quantity || 0) + quantity });
     }
   }
   return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));

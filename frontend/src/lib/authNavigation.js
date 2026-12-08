@@ -7,9 +7,10 @@ export const AUTH_RETURN_STORAGE_KEY = 'smriti_auth_return_to';
 const allowedReturnPath = (path) =>
   path === '/cart' ||
   isSafePaymentReturnPath(path) ||
+  /^\/student\/orders\?pickup_order_id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(path) ||
   /^\/student\/(?:orders|profile|account)$/.test(path) ||
   /^\/shopkeeper(?:\/(?:orders\/(?:new|preparing|ready|completed)|scan|menu|summary|account))?$/.test(path) ||
-  /^\/admin(?:\/(?:staff|account|ratings))?$/.test(path);
+  /^\/admin(?:\/(?:staff|account|ratings|polls))?$/.test(path);
 
 export function saveAuthReturnPath(path) {
   if (typeof window === 'undefined' || !allowedReturnPath(path)) return;

@@ -6,11 +6,11 @@
 
 ## 1. Executive summary
 
-No confirmed critical or high-severity role escalation, payment bypass, cross-student order access, or QR pickup bypass was found in the reviewed source. Database-backed roles, shop assignments, verified Cashfree payment processing, and signed atomic QR pickup are present.
+Deployment readiness is **HOLD**. The final review found a checkout expiry and payment fulfillment gap, plus a public SaveFood data exposure and write side effect. See section 6 for the release gates.
 
 This audit fixed two confirmed resource-abuse weaknesses locally: the public Cashfree webhook could write a privileged audit row for every bad signature, and concurrent checkout requests from one student could create more than one pending order. It also adds explicit `EXECUTE` revocations for trigger-only security-definer functions. These changes have not been deployed.
 
-Production Supabase, Cashfree, and Vercel settings could not be queried. The Supabase CLI, Deno, and `psql` are unavailable here; no live migration, account, payment, refund, or QR operation was performed. Treat production configuration and database state as unverified until the manual checklist is completed.
+Production Supabase, Cashfree, and Vercel settings were unverified. The Supabase CLI, Deno, and `psql` are unavailable here; no live migration, account, payment, refund, or QR operation was performed. Treat production configuration and database state as unverified until the manual checklist is completed.
 
 ## 2. Scope and limitations
 
@@ -96,7 +96,7 @@ The local Auth configuration specifies sign-in/sign-up and token-verification li
 
 - **Authentication and roles:** Auth sessions are handled by Supabase Auth. Frontend routes use the database-loaded profile role and active status. Edge Functions verify bearer tokens with Supabase Auth, then load the active role from `public.users`; they do not trust JWT user metadata for privileged roles. Student self-signup creates only a `STUDENT` profile. Staff provisioning requires `SUPER_ADMIN` and only accepts `SHOPKEEPER` or `KITCHEN_STAFF` assignments.
 - **Authorization and RLS:** Base application tables have RLS enabled. Profile, order, shop, inventory, staff, notification, payment, refund, and pickup reads are role/ownership/shop scoped in migrations. Direct browser writes to orders and payment ledgers are not the order-processing path; protected state changes use RPCs or Edge Functions that validate role, shop assignment, payment state, and transition.
-- **Public menu:** Anonymous menu access uses `get_public_menu()` and returns approved display information with availability, not internal inventory rows or stock counts. Public workload and poll RPCs return aggregate information. Public surplus offers expose offer details needed for ordering, not customer or payment records.
+- **Public menu:** Anonymous menu access uses `get_public_menu()` and returns approved display information with availability, not internal inventory rows or stock counts. Public workload and poll RPCs return aggregate information. Public surplus offers expose orderable offer metadata and exact remaining quantities. Section 6 records the required data minimization.
 - **Menu Storage:** Food images are intentionally public-read. The bucket migration limits uploads to JPEG, PNG, or WebP and 2 MiB; upload validation checks type and size, while Storage write policies scope paths to an authorized shopkeeper’s assigned shop or Super Admin.
 - **Cashfree:** Student-only payment initiation uses server-side menu prices and inventory reservation. Payment verification calls Cashfree server-to-server and payment processing checks the mapped provider order, amount, and currency in database logic. Webhook HMAC validation uses the raw body and timestamp; event processing uses idempotency keys. Browser roles cannot directly write payment/refund records in the reviewed migrations. Returning from Cashfree does not itself mark an order paid.
 - **QR pickup:** QR signing secrets remain in Edge Function environment variables. Tokens use cryptographic randomness, are bound to their order, have an expiry, and are redeemed through an atomic locked database operation with paid/ready, shop, and staff checks. The short daily customer token is display-only and is not the pickup credential.
@@ -112,113 +112,147 @@ The production bundle scan found the configured frontend Supabase key is publish
 
 The browser may contain the Supabase anon/publishable key by design. Supabase service-role, database, Cashfree secret/webhook, and QR signing credentials must remain server-side in Supabase Edge Function secrets. Do not add these values to `VITE_*` variables.
 
-## 6. Dependency and build review
+## 6. Final deployment readiness — HOLD
 
-The frontend lockfile is present. `npm audit --prefix frontend --audit-level=low` could not reach `registry.npmjs.org` because DNS resolution failed, so advisory status is **unverified**. The root manifest has no separate dependency lockfile. No automatic dependency upgrades were run. Production Vite build succeeded; it reports an existing main JavaScript chunk above 500 kB and a QR scanner chunk above 300 kB. This is a performance warning, not a confirmed security issue.
+The candidate contains eight December 8 migrations. The applied versions, effective grants, production payment state, and provider configuration are unknown. The existing webhook hardening and checkout index are verified in source and covered by local tests. Release is blocked by the reservation/payment lifecycle and the public SaveFood contract below, and by the outstanding target preflight and isolated staging run. This review updates the audit only. Email QR delivery and intelligent kitchen batching have no implementation in the reviewed checkout and require their own release acceptance.
 
-## 7. Implemented fixes
+### Pending migration review
 
-1. Bounded Cashfree webhook body reading and moved service-role database access after signature validation.
-2. Added an atomic database uniqueness constraint for one active pending checkout per student, safe duplicate-race recovery in the Edge Function, and a guarded staging integration scenario.
-3. Added explicit `EXECUTE` revocations for three trigger-only security-definer functions.
-4. Added security regression tests for webhook handling, function grants/search paths, the checkout uniqueness rule, and integration-target gating.
-5. Added a target safety gate to mutating Supabase integration tests. They now require a local URL with explicit opt-in or a Supabase staging URL with an explicit isolated-staging acknowledgement.
+Compare the target ledger to the complete local migration directory. Any unexpected missing predecessor or remote-only version stops the rollout. December 3–7 prerequisites include the base types, orders, stock/reservation/payment state machines, staff and payment access controls, public menu, paid-QR trigger, atomic pickup RPCs, daily tokens, and confirmed Auth email synchronization.
 
-## 8. Test and verification results
+| Version | Review and dependencies |
+| --- | --- |
+| 202612080001 | Adds service-role-only failure, pending, and retry RPCs on the existing order/payment/event/reservation tables. Failure preserves the original reservation, pending prevents duplicate attempts, and retry locks the payment and order and checks held stock for tracked items. Finalized payments are guarded. Deploy before the current initiate, verify, webhook and reconciler callers. Test out-of-order provider results across attempts. |
+| 202612080002 | Adds bounded prep and capacity fields, replaces the pre-existing public menu RPC, and adds workload plus staff-scoped setters. Workload reads the prior paid-order and status-history schema. No customer, order, or inventory rows are returned; exact counts, report timestamps and historical sample counts can reveal activity by differencing and should be retained only where required by the UI. Test query cost and polling at expected load. |
+| 202612080003 | Creates RLS-enabled polls, options and votes with private base tables, shop-scoped management and one vote per student per poll via the primary key. Public results contain option aggregates plus the caller’s own selection for students. Low counts can reveal voting changes. Vote eligibility is checked separately from insertion, so vote/close races and inactive-shop voting by known ID need staging coverage and an eligibility fix if the product requires strict closure or active-shop enforcement. No dependency on 080002. |
+| 202612080004 | Builds on standard transactional checkout, inventory reservations and the order payment transition. Offer creation, edit and end are staff/shop scoped. Checkout validates eligibility, stock, deadline and server-side pricing; its allocation/decrement, reservation and sale writes share a transaction. Reservation release restores allocation and payment marks sales paid via triggers. The anonymous list invokes privileged expiry writes and exposes full remaining quantity. Both are release blockers. Test offer expiry vs checkout/release/payment, lock ordering and retry behavior, as well as refunds and allocation totals. |
+| 202612080005 | Revokes browser-role and PUBLIC execute on the paid QR issuance trigger function and the two trigger functions from 080004. Depends on 202612040001 and 080004. Check effective ACLs and that all three attached triggers still fire. |
+| 202612080006 | Adds a unique partial index over student ID for pending-payment orders in four payment states. It aborts on existing duplicates and applies across shops, regular orders, SaveFood orders and direct student RPC calls. Verify index validity and predicate even if a same-name index already exists. Its release behavior depends on explicit order-state transitions in the base checkout lifecycle and 080001. |
+| 202612080007 | Adds service-role-only, read-only QR inspection. Depends on earlier QR storage, order items, verified payments and daily customer tokens. The Edge Function checks staff authorization and signed token before invoking it. Inspection accepts paid in-progress orders and changes no redemption state. |
+| 202612080008 | Replaces the same inspection function signature, preserving the service-only ACL and adding customer-name snapshot and latest verified payment time. Confirm these fields are operationally necessary and stay inside authorized shop responses. Test wrong-shop, unverified payment, expired/used/refunded QR, and inspection followed by confirmation. Deploy current qr-verify after both inspection migrations. |
 
-- Production build: **passed**; large-chunk warning remains.
-- Frontend lint: **passed**.
-- Root automated tests: **76 passed, 0 failed**.
-- Frontend automated tests: **69 passed, 0 failed**.
-- Supabase integration tests: **4 skipped** because no test URL/keys and no isolated-target acknowledgement are configured. The tests create and delete synthetic users, shops, orders, and menu data; they were not pointed at the live project.
-- Webhook signature and request-size unit tests: **passed**.
-- Source-level SQL grant/search-path and authorization regression checks: **passed**.
-- Generated bundle secret-pattern and source-map scan: **passed**; publishable Supabase key only, no private key assignment, zero source maps.
-- `npm audit`: **blocked by DNS/network resolution**; no advisory result obtained.
-- SQL migration execution, Deno Edge Function type-check, `supabase db status`, live RLS checks, and deployed headers: **not run** because `psql`, Deno, and Supabase CLI are unavailable and no isolated Supabase test credentials are configured.
-- No live database, account, payment, refund, QR pickup, production configuration, or deployment action was performed.
+### Checkout uniqueness and reservation lifecycle
 
-## 9. Local migrations and deployment requirements
+| Scenario | Source finding and acceptance condition |
+| --- | --- |
+| Failed payment retry | FAILED remains in the index. Retry reuses the same order and existing provider session, checks Cashfree attempts for pending or success, and updates the same row to INITIATED under locks. Verify simultaneous retries, stale failure events and expired provider sessions. |
+| Pending payment recovery | PENDING remains in the index. Verification and reconciliation can advance the mapped payment. Verify a pending attempt that becomes paid, fails after expiry, or remains pending across reconciliation runs. Reconciler currently ignores RPC errors and can increment its success count without a successful write. Require observable failures and a defined stuck-payment path. |
+| Expired reservations | The index and initiate’s early lookup use statuses, with no time predicate. The expiry RPC releases elapsed HELD reservations, but only moves UNPAID, INITIATED and FAILED orders out of PENDING_PAYMENT, and only if that run released a reservation. PENDING orders with released stock, non-tracked-only orders, and orders whose reservations were already released can retain the slot. A PENDING order moved to FAILED after release can also remain stuck. The initiate early return can prevent that request from reaching the checkout RPC’s cleanup. |
+| Successful payment | Verified success checks the mapped payment amount/currency, commits HELD reservations, updates the order to NEW/PAID, and frees the slot. A terminal cancelled order receiving late success follows the refund-eligible path. A still-PENDING_PAYMENT order with previously released reservations can instead advance to NEW/PAID without committing the required tracked stock; the success path iterates HELD rows without requiring a complete reservation set. This can also desynchronize SaveFood sales. Resolve before rollout. |
+| Concurrent checkout | Database uniqueness is the authority. A losing transaction rolls back its reservations and offer changes. The initiate handler looks up the winner on 23505, but the winner may still be provisioning a session or may have already transitioned. Verify same-user cross-shop, standard/SaveFood races, resumed checkout and bounded handling of provider timeouts or orphaned sessions. The index limits concurrent holds per account; it does not throttle repeated direct order RPC calls. |
+| Existing Cashfree sessions | 080006 does not rewrite provider IDs, session IDs, or payment history. Sessions follow Cashfree’s independent expiry and status. Keep webhook, verification and reconciliation active during the maintenance window. Verify success or recovery for a session created before rollout, including late success, without recreating or invalidating provider mappings. |
 
-The repository currently contains local migrations `202612080001` through `202612080006`. Remote application status is unknown. Migrations `080001`–`080004` are existing local feature work and must be reviewed together with this audit’s `080005` and `080006` before pushing. In particular, review the payment-recovery, public workload/poll, and SaveFood changes; this audit did not apply them.
+Before release, require an explicit, tested terminal transition for elapsed and reservation-free checkouts based on verified provider state. Keep unresolved provider attempts recoverable, prevent fulfillment with missing tracked reservations, and route late verified money through the existing auditable refund process when stock cannot safely be committed. Exercise scheduler failures, lock contention, provider timeouts and the cutoff between expiry and success. Preserve existing controls and treat financial transitions as transactional changes.
 
-Before applying `080006`, check for duplicate active pending orders with this read-only query:
+### Cashfree webhook compatibility
+
+The handler caps streamed bytes at **1,048,576** with or without Content-Length and returns 413 above the limit. It verifies Base64 HMAC-SHA256 over timestamp plus the exact text before parsing JSON or creating the service client. Ordinary UTF-8 JSON preserves decimal formatting, whitespace, and non-ASCII text through decoding and re-encoding. Fatal UTF-8 decoding rejects malformed data, and the default decoder strips a leading BOM. Byte-for-byte preservation for a BOM-bearing signed payload therefore remains unverified. The configured replay window is ±5 minutes and accepts seconds or milliseconds. Cashfree documents the timestamp and raw-body signing flow. The reviewed material does not establish a delivery-size guarantee or whether every delayed retry/resend receives a fresh timestamp. [Cashfree webhook signature verification](https://www.cashfree.com/devstudio/preview/pg/tools/webhookVerification)
+
+Capture real sandbox success, failure, user-dropped and refund deliveries for the configured webhook versions. Verify actual body sizes and acceptance through the gateway, including delayed provider retries/resends, UTF-8 and repeated deliveries. Confirm rejected requests produce no database writes and that valid events process once. Monitor 401, 413, processing errors and reconciliation lag. Keep the signature and size controls in place while resolving any compatibility gap.
+
+### Feature and data exposure review
+
+| Feature | Source finding and release condition |
+| --- | --- |
+| QuickBreak | Client ranking uses menu prep estimates and aggregate wait estimates. Treat missing/stale estimates as advisory and exercise no-estimate and overloaded-shop paths. Staff setters retain shop authorization. |
+| Budget Mode | Client recommendations use displayed prices and cart totals. The checkout RPC recalculates price and eligibility server-side. Verify stale carts and changed pricing, including discounted items. |
+| Live workload | Public per-shop aggregate response includes active prep/pickup counts, workload level, historical sample count and wait estimates. Confirm every returned field has a consumer, gate detailed metrics by need, and check time-differencing and query load. No order lines, customer details or payment references belong in this payload. |
+| SaveFood | Public RPC returns commercial offer metadata plus exact positive remaining quantity, including 10 and above. It also invokes expiry cleanup under SECURITY DEFINER. Make public listing read-only and move expiry writes to trusted scheduling or authorized operations. Keep discount, shop and deadline validation and full staff inventory tools. Review late success, refund and restore accounting. |
+| Email QR tickets | No sender, delivery endpoint, provider credentials, notification ledger or resend mechanism found. In-app QR issuance and atomic pickup are implemented. Email release remains gated by the controls below. |
+| Low-stock indicators | Anonymous regular menu exposes availability only. Signed-in students currently read exact stock and reserved quantities through RLS and menuService. If the low-stock limit applies to student-visible reads, revise the RPC/UI and effective inventory/Realtime permissions together. UI hiding alone leaves the data readable. |
+| Intelligent kitchen batching | Existing staff queue and capacity estimates were reviewed. No dedicated batching implementation was found. Any later grouping must use verified paid orders scoped to the assigned shop, exclude customer data when only dish counts are needed, and preserve per-order state, refund and pickup checks. |
+| Bilingual voice | Staff-side browser speech uses per-user preferences, an order-ID queue and English/Hindi selection. Per-tab deduplication does not deduplicate across devices or user replays. Verify language fallback, shop switch/sign-out, shared speaker privacy, and which voices run on-device. Keep credentials, QR strings, contact details and special instructions out of speech. |
+| Student polls and reorder | Polls keep raw votes private and protect one vote per account. Verify close races and shop boundaries. Reorder rebuilds a cart from current menu data using the student's order history, requiring the normal checkout for a new payment. Test removed items, changed prices, quantities and ownership. |
+
+For student-facing low-stock fields, the release contract is an exact available value only for **1–9** units, an availability flag for zero or higher stock, and no raw stock, reserved quantity, or configurable threshold. Availability must still permit ordinary ordering when the quantity is omitted. Test 0, 1, 9, 10 and above as anonymous and as a student, including direct REST/RPC and Realtime. Authorized staff and Super Admin retain their scoped inventory views.
+
+### Transactional email and atomic pickup
+
+If email QR delivery is added, derive the recipient server-side from the order owner’s currently confirmed Supabase Auth email. Reject caller-supplied recipients and check confirmation again on resend or after an address change. Use a verified sending domain and least-privilege transactional email credential in backend secrets or a dedicated worker. Auth SMTP settings and Auth rate limits do not establish controls for a separate ticket service.
+
+Enqueue only after verified payment and QR issuance, with a durable unique key for automatic delivery per order and ticket version. Use worker claims, bounded backoff and provider idempotency to handle retries after an uncertain send. Explicit resend requires an authenticated owner, an eligible unredeemed ticket, durable per-user and per-order cooldowns/quotas, and auditing without recording the signed QR, recipient details or provider credentials. Test parallel send and resend, provider timeout, verified email change, and expired/refunded/collected tickets.
+
+Email would carry the same existing signed ticket or a link requiring authenticated owner access. Treat raw QR material as a pickup credential. Keep it out of URLs, telemetry and third-party QR image generators. Inspection must remain read-only. Confirmation must pass through qr-confirm and its atomic database RPC, with signature, order binding, verified payment, readiness, staff/shop scope, expiry and one-time redemption checks. Two concurrent confirmations using an in-app and email copy must produce one completion. Ticket delivery or resend must never mark an order collected.
+
+## 7. Read-only target preflight and duplicate resolution
+
+First confirm target and history. Use a restricted connection and handle output as internal operational data. Read-only SQL for the migration ledger and index state:
+
+```sql
+SELECT version
+FROM supabase_migrations.schema_migrations
+ORDER BY version;
+
+SELECT i.indisunique, i.indisready, i.indisvalid,
+       pg_get_indexdef(i.indexrelid) AS definition
+FROM pg_index i
+WHERE i.indexrelid = to_regclass('public.orders_one_active_checkout_per_student');
+```
+
+Run the exact index-predicate preflight below. Any row blocks applying 080006. Include rows whose reservation timestamps have already elapsed because the index matches their order and payment statuses.
 
 ```sql
 SELECT student_id, COUNT(*) AS pending_order_count
 FROM public.orders
-WHERE status = 'PENDING_PAYMENT'
-  AND payment_status IN ('UNPAID', 'INITIATED', 'PENDING', 'FAILED')
+WHERE status = 'PENDING_PAYMENT'::public.order_status
+  AND payment_status IN (
+    'UNPAID'::public.payment_status,
+    'INITIATED'::public.payment_status,
+    'PENDING'::public.payment_status,
+    'FAILED'::public.payment_status
+  )
 GROUP BY student_id
-HAVING COUNT(*) > 1;
+HAVING COUNT(*) > 1
+ORDER BY student_id;
 ```
 
-If the query returns rows, review the orders and reservations manually. Do not delete or cancel them automatically. The migration contains the same guard and will stop rather than silently alter data.
+Use this additional read-only query to review both duplicate groups and pending orders lacking a live hold. Orders with only untracked items are expected to have no stock hold and still need a checkout expiry policy.
 
-After review and approval, use PowerShell to preview before applying. The following commands are instructions only; they were not run:
-
-```powershell
-Set-Location 'C:\Users\karti\OneDrive\Desktop\wagon1\web dev\smriti'
-npx supabase link --project-ref <STAGING_OR_PRODUCTION_PROJECT_REF>
-npx supabase db push --dry-run --remote
-# Review every listed migration and confirm the linked target before any write.
-npx supabase db push --remote
-npx supabase functions deploy cashfree-webhook
-npx supabase functions deploy cashfree-initiate
-npx supabase functions deploy reconcile-payments
+```sql
+WITH candidates AS (
+  SELECT o.*, COUNT(*) OVER (PARTITION BY student_id) AS pending_order_count
+  FROM public.orders o
+  WHERE status = 'PENDING_PAYMENT'::public.order_status
+    AND payment_status IN ('UNPAID', 'INITIATED', 'PENDING', 'FAILED')
+)
+SELECT o.student_id, o.id AS order_id, o.order_number, o.shop_id, o.placed_at,
+       o.payment_status, o.pending_order_count,
+       p.provider_order_id, p.provider_payment_id, p.status AS ledger_status,
+       p.amount_paise, p.currency, p.verified_at,
+       r.id AS reservation_id, r.food_item_id, r.quantity,
+       r.status AS reservation_status, r.expires_at
+FROM candidates o
+LEFT JOIN public.payments p ON p.order_id = o.id
+LEFT JOIN public.inventory_reservations r ON r.order_id = o.id
+WHERE o.pending_order_count > 1
+   OR NOT EXISTS (
+     SELECT 1
+     FROM public.inventory_reservations live
+     WHERE live.order_id = o.id AND live.status = 'HELD' AND live.expires_at > NOW()
+   )
+ORDER BY o.student_id, o.placed_at, o.id, r.id;
 ```
 
-Do not run the apply/deploy lines until the target, migration list, duplicate-order preflight, and pending feature migrations are reviewed. Supabase documents the database dry-run and function deployment commands in its [CLI reference](https://supabase.com/docs/reference/cli/introduction).
+1. If duplicates exist, pause the rollout and review every candidate with payment operations. Compare Cashfree order and all attempt statuses, amounts and currency, local payment/refund/events, item snapshots, and all reservations. Check SaveFood allocations if the relevant tables exist. Avoid selecting a survivor solely by age or status.
+2. Process confirmed money through the normal verified payment workflow. Preserve separate payments and use the existing refund review for a duplicate charge or an order that cannot be fulfilled. Leave unresolved Cashfree sessions and their records intact pending reconciliation or documented provider finality.
+3. Once payment operations confirm a redundant order is terminal and unpaid, obtain approval for a supported, auditable expiry/cancellation transition. Preserve order and item history, payment/provider mappings and reservation rows. Release only that order’s eligible holds exactly once, including SaveFood allocation restoration. Preserve the continuing order’s valid holds. Use a reviewed transactional repair if the supported workflow cannot safely handle the state. Direct status edits, reservation transfers and ledger deletions can break payment and inventory invariants.
+4. Audit the approvals and outcomes and rerun the exact preflight in the checkout cutover window. Use the migration guard and actual index build as the final authority. Keep reconciliation and signed webhook delivery available so pending provider events can settle.
 
-## 10. Required provider settings
+## 8. Ordered deployment checklist
 
-### Supabase Auth and API
+1. **Confirm the release candidate and target.** Compare the target migration ledger and effective RLS/grants, Realtime publication, QR/checkout RPCs and cron configuration with source. Run all read-only SQL above and record counts internally. Confirm target, versioned artifacts, recovery owner, backups and restore point.
+2. **Clear the source release gates.** Review and test the checkout expiry/payment corrections and public SaveFood read-only/minimized response. Verify limited stock reads across all student access paths. Leave email QR and batching outside the rollout until their implementations and tests exist. Resolve duplicate cases under the approved workflow.
+3. **Dry-run and stage.** From the repository root use a pinned Supabase CLI version supporting config.jsonc. Confirm the linked target, run `supabase migration list --remote` and `supabase db push --dry-run --remote`, and compare the output to the approved manifest in ascending order. Dry-run lists changes; execute migrations on an isolated production-like staging database to validate SQL, locks and data state. Run Edge type checks, sandbox payments and `npm run test:rls` with explicit isolated-target acknowledgement there.
+4. **Verify backend secrets and settings.** In Supabase, check runtime-provided `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and configured `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_WEBHOOK_SECRET` where applicable, `CASHFREE_ENV`, `APP_PUBLIC_URL`, `QR_SIGNING_SECRET`, and `RECONCILE_CRON_SECRET` if scheduled. Verify the actual Cashfree signing key and webhook events, the scheduler's authenticated access, HTTPS callback origin, Auth confirmation/redirects, rate limits and intended staff controls. Preserve the QR signing secret so outstanding tickets remain valid.
+5. **Apply approved database changes.** During the agreed checkout cutover, keep webhook and settlement running. Re-run read-only preflight immediately before `supabase db push --remote`. Apply approved migrations in order. Verify the ledger, index predicate and validity, grants, triggers and schema cache. Stop on unexpected output or lock timeouts. [Supabase CLI workflow](https://supabase.com/docs/guides/local-development/local-and-hosted-projects)
+6. **Deploy Edge Functions before the frontend.** Deploy the reviewed `cashfree-webhook`, `cashfree-initiate`, `cashfree-verify`, `reconcile-payments` and `qr-verify` after their SQL dependencies. Deploy `cashfree-refund`, `qr-get-token`, `qr-confirm` and `admin-manage-staff` if their deployed code or shared imports differ from the approved release. Verify the two JWT gateway exceptions, `cashfree-webhook` and `reconcile-payments`, retain their respective handler signature or cron-secret/Super Admin checks. Verify user-invoked endpoints still authenticate and scope access.
+7. **Configure and promote Vercel.** Use `frontend` project root, Vite build, `dist` output, SPA rewrites and repository headers. Check `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_APP_ENV` if set and `VITE_CASHFREE_ENV` for each environment. Keep private credentials in Supabase. Preview with isolated staging and sandbox Cashfree. Verify deep links, Auth redirects, headers and camera and Web Speech, then promote the reviewed frontend build.
+8. **Smoke test and monitor.** Confirm anonymous catalog/workload/poll/offer payloads and access boundaries. Exercise student checkout/recovery/retry, a pre-cutover session, verified success/refund and stock accounting, and an authorized shopkeeper’s queue, voice, QR inspection and one-time pickup. Verify wrong-shop isolation, kitchen-role scope and Super Admin staff/analytics access. Use synthetic staging cases for contention and payment fault scenarios. Monitor database locks, reservation age, webhook 401/413/5xx, retries, settlement lag, failed reconciliation and refund backlog.
+9. **Recover safely if a check fails.** Pause new checkout or disable the affected release entry point, keep signed payment intake and reconciliation working, and restore the last compatible frontend/Edge build where feasible. Preserve the stronger webhook validation and database uniqueness unless a reviewed recovery specifically requires a schema change. Prefer a forward migration for SQL issues, preserve payment/event history and replay or reconcile outstanding provider events through existing idempotent flows. Use point-in-time recovery only for approved disaster recovery with a settlement reconciliation plan, because restoring a snapshot can omit later payments and redemptions.
 
-- Set **Site URL** to the exact deployed Smriti HTTPS origin and allow only required exact redirect URLs, including `/student/profile` and `/auth/update-password`. The local config currently lists localhost development URLs; remote values were not inspected.
-- For public production signup, enable email confirmation and configure an Auth CAPTCHA provider. If immediate unconfirmed student registration is kept for an isolated demo, record the email-ownership risk. Keep the database signup trigger student-only and staff creation Super Admin-only.
-- Set minimum password length to at least eight characters, matching local config; verify remote setting. Preserve Auth rate limits and secure password change/recovery.
-- Enable MFA for Super Admin accounts and decide whether administrative operations must require the stronger assurance level. No student MFA setting was changed.
-- Keep Edge Function JWT verification disabled only for the Cashfree webhook and scheduled payment reconciler, which have their own handler-level signature/secret or Super Admin checks. Confirm deployed settings match reviewed `supabase/config.jsonc`.
-- Configure least-privilege API exposure and confirm the `public` schema’s effective `CREATE` grants, RLS enablement, function ACLs, Storage policies, and Realtime publication on the remote project.
+## 9. Verification results and limitations
 
-### Cashfree
-
-- Configure the production webhook URL at `https://<supabase-project-ref>.supabase.co/functions/v1/cashfree-webhook` with the required payment success/failure/user-dropped and refund events.
-- Store `CASHFREE_SECRET_KEY` and `CASHFREE_WEBHOOK_SECRET` only as Supabase Edge Function secrets. Prefer the dedicated webhook secret. Do not put them in Vercel frontend variables.
-- Confirm production API mode, webhook signing secret, callback origin, amount/currency settings, and retry behavior in Cashfree Dashboard. No live webhook or payment was sent.
-
-### Vercel
-
-- The repository config sets `X-Content-Type-Options`, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy: camera=(self)`. Confirm live response headers after a reviewed deployment.
-- Configure only the public Supabase URL/anon key and Cashfree environment selector as frontend variables. Keep all secrets in Supabase Edge Function secrets.
-- Test a report-only CSP against preview checkout, Supabase Auth/Realtime, public images, and QR camera use before considering enforcement.
-
-## 11. Remaining risks and manual verification checklist
-
-1. Confirm remote migration status and effective grants/RLS without applying changes. Review all local `202612080001`–`006` migrations before a database push.
-2. Run the migration duplicate-pending-order preflight and resolve any returned rows manually.
-3. On an isolated local or staging Supabase project, run `npm run test:rls` with synthetic accounts. It now requires explicit local/staging environment settings and mutation acknowledgement; do not point it at production.
-4. Verify separate Student, Shopkeeper, Kitchen Staff, and Super Admin accounts against direct table/RPC/Edge Function requests, including cross-shop access, role change attempts, payment mutation attempts, and account deactivation.
-5. Verify a student cannot create two concurrent pending orders and that a rejected duplicate request returns the existing order without reserving more stock.
-6. Verify invalid/tampered/expired webhook signatures, duplicate signed events, mismatched amount/currency, and oversized body behavior on staging.
-7. Verify QR expiry, wrong-shop, reused token, and simultaneous pickup behavior on staging.
-8. Verify Supabase Auth confirmation, CAPTCHA, exact redirects, rate limits, Admin MFA, Vercel headers, and Cashfree webhook configuration in their dashboards.
-9. Re-run dependency advisory scans from a network-enabled environment and monitor the advisory output before upgrading packages.
-
-## 12. Changed files for this audit
-
-- `SECURITY_AUDIT.md`
-- `supabase/functions/_shared/http.mjs`
-- `supabase/functions/cashfree-webhook/index.ts`
-- `supabase/functions/cashfree-initiate/index.ts`
-- `supabase/migrations/202612080004_savefood_surplus_offers.sql`
-- `supabase/migrations/202612080005_revoke_trigger_function_execute.sql`
-- `supabase/migrations/202612080006_one_active_checkout_per_student.sql`
-- `tests/module5-orders-cashfree-unit.test.mjs`
-- `tests/module5-orders-integration.test.mjs`
-- `tests/module4-menu-integration.test.mjs`
-- `tests/module6-qr-integration.test.mjs`
-- `tests/rls-integration.test.mjs`
-- `tests/module11-security-audit.test.mjs`
-- `tests/support/supabaseMutationTarget.mjs`
-- `package.json`
+- Root automated tests: **79 passed**. Frontend automated tests: **70 passed**. Frontend lint and production build passed. Build retains the existing large-chunk warning.
+- Supabase integration suite: **4 skipped** because isolated target credentials/acknowledgement were unavailable. No PostgreSQL migration was applied or trialed, and no live grants, Edge Function runtime, webhook delivery, email, role boundaries or pickup race were verified.
+- Root and frontend npm audits reported **0 vulnerabilities** in their lockfile scopes after registry access was available. The root has a lockfile with no package dependencies. The frontend audit includes development and production dependencies. A separate npm registry lookup for the exact Edge import @supabase/supabase-js@2.49.1 returned no direct advisories. The resolved esm.sh transitive graph and deployed Deno runtime remain unaudited. Capture and scan the deployment graph in staging.
+- No deployment, remote data modification, cancellation, deletion, or credential change was performed.
