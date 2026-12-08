@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCart } from '../../contexts/CartContext.jsx';
 import { formatCurrencyPaise } from '../../i18n/formatters.js';
-import { ROLES } from '../../lib/roles.js';
 import { clearAuthReturnPath } from '../../lib/authNavigation.js';
 import DisplayPreferences from '../common/DisplayPreferences.jsx';
 
@@ -35,7 +34,6 @@ export default function StudentSiteHeader() {
   const { t, i18n } = useTranslation(['student', 'common', 'orders']);
   const { profile } = useAuth();
   const { totals } = useCart();
-  const isStudent = profile?.role === ROLES.STUDENT;
 
   return (
     <header className="sticky top-0 z-30 border-b border-stone-200 bg-white">
@@ -67,38 +65,25 @@ export default function StudentSiteHeader() {
             <HeaderIcon name="menu" />
             <span>{t('student:nav.menu')}</span>
           </NavLink>
-          {isStudent && (
-            <NavLink to="/student/orders" className={({ isActive }) => navClass(isActive)}>
-              <HeaderIcon name="orders" />
-              <span>{t('student:nav.orders')}</span>
-            </NavLink>
-          )}
-          {isStudent ? (
-            <NavLink to="/student/profile" className={({ isActive }) => navClass(isActive)}>
-              <HeaderIcon name="profile" />
-              <span>{t('student:nav.profile')}</span>
-            </NavLink>
-          ) : !profile ? (
-            <Link
-              to="/student/sign-in"
-              onClick={clearAuthReturnPath}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 text-sm font-semibold text-stone-700 hover:bg-stone-100"
-            >
-              <HeaderIcon name="profile" />
-              <span>{t('student:public.studentSignIn')}</span>
-            </Link>
-          ) : null}
-          <DisplayPreferences iconOnly className="ml-1" />
+          <NavLink to="/student/orders" className={({ isActive }) => navClass(isActive)}>
+            <HeaderIcon name="orders" />
+            <span>{t('student:nav.orders')}</span>
+          </NavLink>
           <NavLink
             to="/cart"
             aria-label={`${t('orders:cart.viewCart')}, ${totals.itemCount} ${t('student:public.items')}, ${formatCurrencyPaise(totals.totalPaise, i18n.language)}`}
             className={({ isActive }) => `ml-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-bold text-white ${isActive ? 'bg-emerald-900' : 'bg-emerald-800 hover:bg-emerald-900'}`}
           >
             <HeaderIcon name="cart" />
-            <span>{t('orders:cart.viewCart')}</span>
+            <span>{t('student:nav.cart')}</span>
             {totals.itemCount > 0 && <span className="rounded-md bg-white/15 px-2 py-0.5">{totals.itemCount} · {formatCurrencyPaise(totals.totalPaise, i18n.language)}</span>}
           </NavLink>
+          <NavLink to="/student/profile" className={({ isActive }) => navClass(isActive)}>
+            <HeaderIcon name="profile" />
+            <span>{t('student:nav.profile')}</span>
+          </NavLink>
         </nav>
+        <div className="hidden lg:block"><DisplayPreferences iconOnly /></div>
       </div>
     </header>
   );

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
 import BackButton from '../components/common/BackButton.jsx';
+import AdminOperations from '../components/admin/AdminOperations.jsx';
 import { useTranslation } from 'react-i18next';
 
 export default function AdminDashboardPage() {
@@ -63,6 +64,7 @@ export default function AdminDashboardPage() {
             <span className="mt-auto inline-flex min-h-11 items-center self-start rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white group-hover:bg-emerald-900">{t('admin:dashboard.pollsAction')}</span>
           </Link>
         </section>
+        <AdminOperations />
       </div>
     </main>
   );

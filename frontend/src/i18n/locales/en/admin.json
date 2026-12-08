@@ -1,4 +1,28 @@
 {
+  "operations": {
+    "title": "Canteen operations",
+    "canteens": "Canteen management",
+    "selectCanteen": "Canteen",
+    "inactive": "Inactive",
+    "noCanteens": "No canteens found.",
+    "financial": "Financial analytics · Today",
+    "netCollected": "Net collected",
+    "refunds": "Refunds",
+    "kitchen": "Live kitchen workload",
+    "preparing": "In preparation queue",
+    "pickup": "Awaiting pickup",
+    "sustainability": "Sustainability · All canteens",
+    "unitsSold": "Surplus units sold",
+    "studentSavings": "Student savings",
+    "email": "Ticket email · Last 24 hours",
+    "noEmailActivity": "No email activity",
+    "security": "Security and audit · Last 24 hours",
+    "auditEvents": "Recorded audit events",
+    "settings": "Platform settings",
+    "enableEmail": "Enable pickup ticket email for this canteen",
+    "saveFailed": "Could not save the setting.",
+    "unavailable": "Data unavailable."
+  },
   "dashboard": {
     "navigationLabel": "Admin navigation",
     "account": "Account",

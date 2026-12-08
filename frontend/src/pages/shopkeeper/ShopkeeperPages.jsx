@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext.jsx';
+import { fetchShopSurplusOffers } from '../../services/menuService.js';
 import { ROLES } from '../../lib/roles.js';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText } from '../../i18n/localizedContent.js';
@@ -234,6 +235,14 @@ export function ShopkeeperDashboardHome() {
         <QueueFilter label={t('shopkeeper:dashboard.readyCount')} value={loadingOrders ? '…' : formatNumber(counts.READY, lang)} active={filter === 'READY'} onClick={() => selectFilter('READY')} />
       </div>
 
+      {kitchenPrepSummary.length > 0 && (
+        <details className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+          <summary className="text-lg font-bold text-stone-950">{t('shopkeeper:dashboard.prepSummary')}</summary>
+          {olderOrders.some((order) => ['NEW', 'ACCEPTED', 'PREPARING'].includes(order.status)) && <p className="mt-1 text-sm text-stone-600">{t('shopkeeper:dashboard.prepSummaryIncludesOlder')}</p>}
+          <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{kitchenPrepSummary.map((item) => <li key={item.key} className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2.5"><span className="break-words font-semibold text-stone-900">{item.name}</span><span className="shrink-0 rounded-md bg-white px-2.5 py-1 text-lg font-extrabold text-stone-950">{formatNumber(item.quantity, lang)}</span></li>)}</ul>
+        </details>
+      )}
+
       {errorMessage && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-900">{errorMessage}</p>}
       {successMessage && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950">{successMessage}</p>}
 
@@ -359,13 +368,6 @@ export function ShopkeeperDashboardHome() {
         </details>
       )}
 
-      {kitchenPrepSummary.length > 0 && (
-        <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
-          <h2 className="text-lg font-bold text-stone-950">{t('shopkeeper:dashboard.prepSummary')}</h2>
-          {olderOrders.some((order) => ['NEW', 'ACCEPTED', 'PREPARING'].includes(order.status)) && <p className="mt-1 text-sm text-stone-600">{t('shopkeeper:dashboard.prepSummaryIncludesOlder')}</p>}
-          <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{kitchenPrepSummary.map((item) => <li key={item.name} className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2.5"><span className="break-words font-semibold text-stone-900">{item.name}</span><span className="shrink-0 rounded-md bg-white px-2.5 py-1 text-lg font-extrabold text-stone-950">{formatNumber(item.quantity, lang)}</span></li>)}</ul>
-        </section>
-      )}
 
       {refundOrders.length > 0 && (
         <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
@@ -651,6 +653,8 @@ export function ShopkeeperOrdersTab({ statusKey }) {
 export function ShopkeeperSummaryPage() {
   const { t, i18n } = useTranslation(['orders', 'shopkeeper', 'common']);
   const { activeAssignment, orders = [] } = useOutletContext();
+  const { profile } = useAuth();
+  const [surplus, setSurplus] = useState(null);
   const shopId = activeAssignment?.shop_id;
   const lang = i18n.language;
 
@@ -688,6 +692,15 @@ export function ShopkeeperSummaryPage() {
   useEffect(() => {
     loadSummary();
   }, [loadSummary, orders.length]);
+
+  useEffect(() => {
+    if (!shopId || profile?.role !== ROLES.SHOPKEEPER) return;
+    let active = true;
+    fetchShopSurplusOffers(shopId).then(({ data, error }) => {
+      if (active) setSurplus({ shopId, offers: error ? null : data });
+    });
+    return () => { active = false; };
+  }, [orders, profile?.role, shopId]);
 
   const historyOrders = useMemo(() => {
     const q = searchNum.trim().toLowerCase();
@@ -733,6 +746,17 @@ export function ShopkeeperSummaryPage() {
             highlight
           />
         </div>
+      )}
+
+      {surplus && surplus.shopId === shopId && (
+        <section className="rounded-xl border border-stone-200 bg-white p-4">
+          <h3 className="font-bold text-stone-950">{t('shopkeeper:surplusSales.title')}</h3>
+          {!surplus.offers ? <p className="mt-1 text-sm">{t('shopkeeper:surplusSales.unavailable')}</p> : (
+            <p className="mt-1 text-sm">{t('shopkeeper:surplusSales.units', {
+              count: surplus.offers.reduce((total, offer) => total + Number(offer.sold_quantity || 0), 0)
+            })}</p>
+          )}
+        </section>
       )}
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">

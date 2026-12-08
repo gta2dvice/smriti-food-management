@@ -1,4 +1,42 @@
 {
+  "ticketEmail": {
+    "resend": "Resend ticket email",
+    "status": {
+      "NONE": "Ticket email has not been requested.",
+      "QUEUED": "Ticket email queued.",
+      "SENDING": "Sending ticket email.",
+      "SENT": "Ticket email accepted by the delivery provider.",
+      "FAILED": "Ticket email could not be sent.",
+      "UNAVAILABLE": "Ticket email is temporarily unavailable.",
+      "INELIGIBLE": "An active ticket and a confirmed account email are required.",
+      "RATE_LIMITED": "Resend limit reached. Check your inbox or try again later."
+    },
+    "labels": {
+      "QUEUED": "Queued",
+      "SENDING": "Sending",
+      "SENT": "Accepted by provider",
+      "FAILED": "Failed"
+    }
+  },
+  "shortcuts": {
+    "quickBreak": {
+      "label": "QuickBreak",
+      "description": "Save time"
+    },
+    "budget": {
+      "label": "Budget",
+      "description": "Save money"
+    },
+    "saveFood": {
+      "label": "SaveFood",
+      "description": "Surplus offers"
+    },
+    "emptyOffers": "No surplus offers for this canteen right now.",
+    "activeFilters": "Active menu filters",
+    "clearTime": "Clear time filter",
+    "clearBudget": "Clear budget filter",
+    "clearAll": "Clear all"
+  },
   "title": "Campus Canteen",
   "public": {
     "navigation": "Main navigation",

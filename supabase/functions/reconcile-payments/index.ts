@@ -1,5 +1,6 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { createServiceClient, HttpAuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { sendQueuedTicketEmails } from '../_shared/ticketEmail.ts';
 import {
   CASHFREE_API_VERSION,
   cashfreeAmountToPaise,
@@ -101,6 +102,10 @@ Deno.serve(async (req: Request) => {
         }
       }
     }
+
+    await sendQueuedTicketEmails(adminClient).catch(() => {
+      console.warn('Pickup email queue processing failed');
+    });
 
     return jsonResponse({
       ok: true,

@@ -96,7 +96,7 @@ test('wait labels use readable time units and prep summary excludes paid orders 
   });
   const notPreparing = order({ id: 'ready', status: 'READY_FOR_PICKUP', order_items: [{ quantity: 9, name_snapshot_en: 'Samosa' }] });
   assert.deepEqual(getHumanWaitTime(order({ order_events: [{ to_status: 'NEW', created_at: new Date(baseTime - 35 * 60_000).toISOString() }] }), baseTime), { unit: 'minutes', count: 35 });
-  assert.deepEqual(getKitchenPrepSummary([paid, notPreparing], 'hi'), [{ name: 'समोसा', quantity: 5 }]);
+  assert.deepEqual(getKitchenPrepSummary([paid, notPreparing], 'hi'), [{ key: 'dish1', name: 'समोसा', quantity: 5 }]);
 });
 
 test('elapsed queue time and preparation warning use payment verification time', () => {

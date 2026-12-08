@@ -1,4 +1,10 @@
 {
+  "surplusSales": {
+    "title": "SaveFood performance · All time",
+    "units_one": "{{count}} surplus unit sold",
+    "units_other": "{{count}} surplus units sold",
+    "unavailable": "Surplus sales are unavailable."
+  },
   "title": "Shopkeeper",
   "nav": {
     "orders": "Orders",
