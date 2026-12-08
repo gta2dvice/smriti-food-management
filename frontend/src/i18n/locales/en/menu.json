@@ -1,4 +1,13 @@
 {
+  "scarcity": {
+    "soldOut": "Sold out",
+    "last": "Last one left!",
+    "only": "Only {{count}} left!",
+    "fast": "Selling fast",
+    "favourite": "Campus favourite",
+    "low": "Low stock",
+    "adjusted": "Stock changed. Your cart quantity has been adjusted."
+  },
   "title": "Menu & Food Availability",
   "tabs": {
     "availability": "Quick Availability",

@@ -12,7 +12,7 @@ import { saveAuthReturnPath } from '../../lib/authNavigation.js';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText, matchesLocalizedSearch } from '../../i18n/localizedContent.js';
 import LoadingState from '../../components/common/LoadingState.jsx';
-import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, subscribeToMenuUpdates, voteFoodPoll } from '../../services/menuService.js';
+import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, voteFoodPoll } from '../../services/menuService.js';
 import { fetchOrderQrToken } from '../../services/qrService.js';
 import {
   cancelStudentOrder,
@@ -218,10 +218,34 @@ function clearCheckoutIntent() {
   }
 }
 
-function getAvailableStock(item, isPublic) {
-  if (isPublic || !item.track_inventory) return Number.POSITIVE_INFINITY;
-  const inventory = Array.isArray(item.inventory) ? item.inventory[0] : item.inventory;
-  return Math.max(0, (inventory?.stock_quantity || 0) - (inventory?.reserved_quantity || 0));
+const SHOW_STUDENT_OFFERS = false;
+
+function getAvailableStock(item) {
+  if (!item?.is_available) return 0;
+  return item.remaining_quantity ?? Number.POSITIVE_INFINITY;
+}
+
+function useStockLimits(cartItems, updateQuantity, items, surplusOffers) {
+  const [cartAdjusted, setCartAdjusted] = useState(false);
+  useEffect(() => {
+    if (!items) return;
+    for (const cartItem of cartItems) {
+      let maximum;
+      if (cartItem.surplus_offer_id) {
+        if (!surplusOffers) continue;
+        const offer = surplusOffers.find((entry) => entry.id === cartItem.surplus_offer_id);
+        maximum = offer ? offer.remaining_quantity ?? Infinity : 0;
+      } else {
+        maximum = getAvailableStock(items.find((entry) => entry.id === cartItem.id));
+      }
+      if (cartItem.quantity > maximum) setCartAdjusted(true);
+      if (cartItem.quantity > maximum || (cartItem.max_quantity ?? Infinity) !== maximum) {
+        updateQuantity(cartItem.id, Math.min(cartItem.quantity, maximum), maximum);
+      }
+    }
+  }, [cartItems, items, surplusOffers, updateQuantity]);
+
+  return cartAdjusted;
 }
 
 export function StudentMenuPage({ publicMode = false }) {
@@ -237,6 +261,7 @@ export function StudentMenuPage({ publicMode = false }) {
   const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [offersLoaded, setOffersLoaded] = useState(false);
   const [menuError, setMenuError] = useState(false);
   const [failedImageIds, setFailedImageIds] = useState(() => new Set());
   const [workloads, setWorkloads] = useState({});
@@ -259,6 +284,7 @@ export function StudentMenuPage({ publicMode = false }) {
     setMenuError(false);
     try {
       const res = isPublic ? await fetchPublicMenu() : await fetchStudentMenu();
+      if (res.error) { setMenuError(true); return; }
       setShops(res.shops);
       setCategories(res.categories);
       setItems(res.items);
@@ -275,12 +301,9 @@ export function StudentMenuPage({ publicMode = false }) {
 
   useEffect(() => {
     loadMenu();
-    if (isPublic) {
-      const timer = window.setInterval(loadMenu, 30000);
-      return () => window.clearInterval(timer);
-    }
-    return subscribeToMenuUpdates('student-menu-live', null, loadMenu);
-  }, [isPublic, loadMenu]);
+    const timer = window.setInterval(loadMenu, 15000);
+    return () => window.clearInterval(timer);
+  }, [loadMenu]);
 
   const loadWorkload = useCallback(async () => {
     const result = await fetchPublicShopWorkload();
@@ -314,31 +337,17 @@ export function StudentMenuPage({ publicMode = false }) {
   const loadSurplusOffers = useCallback(async () => {
     const result = await fetchPublicSurplusOffers();
     setSurplusError(Boolean(result.error));
-    if (!result.error) setSurplusOffers(result.data);
+    if (!result.error) { setSurplusOffers(result.data); setOffersLoaded(true); }
   }, []);
 
   useEffect(() => {
     loadSurplusOffers();
-    const timer = window.setInterval(loadSurplusOffers, 60000);
+    const timer = window.setInterval(loadSurplusOffers, 15000);
     return () => window.clearInterval(timer);
   }, [loadSurplusOffers]);
 
-  useEffect(() => {
-    if (loading) return;
-    for (const cartItem of cartItems) {
-      const menuItem = items.find((entry) => entry.id === cartItem.id);
-      if (!menuItem) continue;
-      const availableStock = getAvailableStock(menuItem, isPublic);
-      const maximum = !menuItem.is_available
-        ? 0
-        : cartItem.surplus_offer_id
-          ? Math.min(Number(cartItem.max_quantity) || 0, availableStock)
-          : menuItem.track_inventory
-            ? availableStock
-            : Number.MAX_SAFE_INTEGER;
-      if (cartItem.quantity > maximum) updateQuantity(cartItem.id, maximum, maximum);
-    }
-  }, [cartItems, items, loading, isPublic, updateQuantity]);
+  const cartAdjusted = useStockLimits(cartItems, updateQuantity, loading || menuError ? null : items,
+    offersLoaded && !surplusError ? surplusOffers : null);
 
   const visibleCategories = useMemo(
     () => categories.filter((c) => !selectedShopId || c.shop_id === selectedShopId),
@@ -358,16 +367,16 @@ export function StudentMenuPage({ publicMode = false }) {
       if (selectedCategoryId !== 'ALL' && item.category_id !== selectedCategoryId) return false;
       if (!q) return true;
       return matchesLocalizedSearch(item, ['name_en', 'name_hi', 'description_en', 'description_hi'], q);
-    });
+    }).sort((a, b) => Number(getAvailableStock(b) > 0) - Number(getAvailableStock(a) > 0));
   }, [activeCategoryIds, items, searchQuery, selectedCategoryId, selectedShopId]);
 
-  const activeWorkload = workloads[selectedShopId] || null;
+  const activeWorkload = workloadUnavailable ? null : workloads[selectedShopId] || null;
   const recommendationItems = useMemo(() => filteredItems.filter((item) => {
     if (!item.is_available) return false;
-    const stock = getAvailableStock(item, isPublic);
+    const stock = getAvailableStock(item);
     const inCart = cartItems.find((entry) => entry.id === item.id)?.quantity || 0;
     return stock === Number.POSITIVE_INFINITY || stock > inCart;
-  }), [cartItems, filteredItems, isPublic]);
+  }), [cartItems, filteredItems]);
   const budgetLimitPaise = budgetChoice === 'custom'
     ? (customBudget.trim() === '' ? null : Math.round(Number(customBudget) * 100))
     : ({ 3000: 3000, 5000: 5000, 10000: 10000, 15000: 15000 }[budgetChoice] ?? null);
@@ -388,8 +397,8 @@ export function StudentMenuPage({ publicMode = false }) {
   ), [activeWorkload, budgetLimitPaise, recommendationItems, quickBreakLimit, totals.subtotalPaise, validBudget]);
 
   function addSuggestedItem(item) {
-    const stock = getAvailableStock(item, isPublic);
-    addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), isPublic ? Number.POSITIVE_INFINITY : stock);
+    const stock = getAvailableStock(item);
+    addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), stock);
   }
 
   function handleAddSurplusOffer(offer) {
@@ -406,7 +415,7 @@ export function StudentMenuPage({ publicMode = false }) {
       image_url: offer.image_url,
       surplus_offer_id: offer.id
     };
-    const added = addSurplusItem(offerItem, offer.remaining_quantity, () => window.confirm(t('orders:cart.differentShopConfirm')));
+    const added = addSurplusItem(offerItem, offer.remaining_quantity ?? Infinity, () => window.confirm(t('orders:cart.differentShopConfirm')));
     setSurplusFeedback(t(added ? 'student:offers.added' : 'student:offers.addFailed'));
   }
 
@@ -414,7 +423,7 @@ export function StudentMenuPage({ publicMode = false }) {
     addItems(combination.items.map((item) => ({
       item,
       quantity: 1,
-      maxQuantity: isPublic ? Number.POSITIVE_INFINITY : getAvailableStock(item, false)
+      maxQuantity: getAvailableStock(item)
     })), () => window.confirm(t('orders:cart.differentShopConfirm')));
   }
 
@@ -434,50 +443,54 @@ export function StudentMenuPage({ publicMode = false }) {
 
   return (
     <div className="space-y-3 sm:space-y-4">
-      {shops.length > 0 && (
-        <section className="flex min-h-14 items-center rounded-xl border border-stone-200 bg-white px-4 py-2.5 sm:px-5">
-          <ShopSelector
-            shops={shops}
-            selectedShopId={selectedShopId}
-            language={i18n.language}
-            t={t}
-            onSelect={(shopId) => {
-              setSelectedShopId(shopId);
-              setSelectedCategoryId('ALL');
-            }}
-          />
-        </section>
-      )}
+      <div className="student-menu-toolbar grid grid-cols-2 items-stretch gap-2">
+        {shops.length > 0 && (
+          <section className="flex min-h-12 min-w-0 items-center rounded-xl border border-stone-200 bg-white px-3 py-1">
+            <ShopSelector
+              shops={shops}
+              selectedShopId={selectedShopId}
+              language={i18n.language}
+              t={t}
+              onSelect={(shopId) => {
+                setSelectedShopId(shopId);
+                setSelectedCategoryId('ALL');
+              }}
+            />
+          </section>
+        )}
 
-      {selectedShopId && (
-        <section className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-950" aria-live="polite">
-          <h2 className="text-sm font-bold">{t('student:smart.liveTitle')}</h2>
-          <p className="text-sm">
-            {workloadUnavailable || !activeWorkload ? t('student:smart.unavailable') : (
-              <>
-                {t(`student:smart.level.${activeWorkload.workload_level}`)} · {activeWorkload.estimate_available && activeWorkload.wait_min_minutes != null
-                  ? t('student:smart.waitRange', { min: formatNumber(activeWorkload.wait_min_minutes, i18n.language), max: formatNumber(activeWorkload.wait_max_minutes, i18n.language) })
-                  : t('student:smart.waitUnavailable')}
-              </>
-            )}
-          </p>
-          {workloadUpdatedAt && !workloadUnavailable && <span className="sr-only">{t('student:smart.updated', { time: formatDateTimeIST(workloadUpdatedAt, i18n.language) })}</span>}
-        </section>
-      )}
+        {selectedShopId && (
+          <section className="flex min-w-0 flex-col justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-950" aria-live="polite">
+            <h2 className="text-sm font-bold">{t('student:smart.liveTitle')}</h2>
+            <p className="text-xs leading-snug">
+              {workloadUnavailable || !activeWorkload ? t('student:smart.unavailable') : (
+                <>
+                  {t(`student:smart.level.${activeWorkload.workload_level}`)} · {activeWorkload.estimate_available && activeWorkload.wait_min_minutes != null
+                    ? t('student:smart.waitRange', { min: formatNumber(activeWorkload.wait_min_minutes, i18n.language), max: formatNumber(activeWorkload.wait_max_minutes, i18n.language) })
+                    : t('student:smart.waitUnavailable')}
+                </>
+              )}
+            </p>
+            {workloadUpdatedAt && !workloadUnavailable && <span className="sr-only">{t('student:smart.updated', { time: formatDateTimeIST(workloadUpdatedAt, i18n.language) })}</span>}
+          </section>
+        )}
 
-      <StudentMenuShortcuts
-        openFeature={openFeature}
-        onToggle={(feature) => setOpenFeature((current) => current === feature ? null : feature)}
-        quickBreakLimit={quickBreakLimit}
-        setQuickBreakLimit={setQuickBreakLimit}
-        budgetChoice={budgetChoice}
-        setBudgetChoice={setBudgetChoice}
-        customBudget={customBudget}
-        setCustomBudget={setCustomBudget}
-        budgetLimitPaise={validBudget ? budgetLimitPaise : null}
-      />
+        <StudentMenuShortcuts
+          showOffers={SHOW_STUDENT_OFFERS}
+          openFeature={openFeature}
+          onToggle={(feature) => setOpenFeature((current) => current === feature ? null : feature)}
+          quickBreakLimit={quickBreakLimit}
+          setQuickBreakLimit={setQuickBreakLimit}
+          budgetChoice={budgetChoice}
+          setBudgetChoice={setBudgetChoice}
+          customBudget={customBudget}
+          setCustomBudget={setCustomBudget}
+          budgetLimitPaise={validBudget ? budgetLimitPaise : null}
+        />
+      </div>
+      {cartAdjusted && <p role="status" className="text-sm text-amber-900">{t('menu:scarcity.adjusted')}</p>}
 
-      {openFeature === 'saveFood' && (
+      {SHOW_STUDENT_OFFERS && openFeature === 'saveFood' && (
         <section id="student-feature-saveFood" aria-labelledby="savefood-heading" className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div><p className="text-xs font-bold uppercase tracking-wide text-amber-900">{t('student:offers.eyebrow')}</p><h2 id="savefood-heading" className="mt-1 text-lg font-bold text-stone-950 sm:text-xl">{t('student:offers.title')}</h2><p className="mt-1 text-sm leading-5 text-stone-700">{t('student:offers.description')}</p></div>
@@ -496,7 +509,7 @@ export function StudentMenuPage({ publicMode = false }) {
                     <h3 className="break-words font-bold text-stone-950">{getLocalizedText(offer, 'name_en', 'name_hi', i18n.language)}</h3>
                     {(offer.description_en || offer.description_hi) && <p className="mt-1 text-sm leading-5 text-stone-600">{getLocalizedText(offer, 'description_en', 'description_hi', i18n.language)}</p>}
                     <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-lg font-extrabold text-emerald-900">{formatCurrencyPaise(offer.discounted_price_paise, i18n.language)}</span><span className="text-sm text-stone-500 line-through">{formatCurrencyPaise(offer.original_price_paise, i18n.language)}</span><span className="text-xs font-bold text-emerald-900">{t('student:offers.save', { amount: formatCurrencyPaise(offer.savings_paise, i18n.language) })}</span></div>
-                    <p className="mt-2 text-sm font-semibold text-stone-700">{t('student:offers.quantityRemaining', { count: formatNumber(offer.remaining_quantity, i18n.language) })}</p>
+                    {offer.remaining_quantity != null && <p className="mt-2 text-sm font-semibold text-stone-700">{t('student:offers.quantityRemaining', { count: formatNumber(offer.remaining_quantity, i18n.language) })}</p>}
                     <p className="mt-1 text-xs text-stone-600">{t('student:offers.deadline', { time: formatDateTimeIST(offer.collection_deadline, i18n.language) })}</p>
                     <button type="button" onClick={() => handleAddSurplusOffer(offer)} className="mt-3 min-h-11 w-full rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white">{currentQty > 0 ? t('student:offers.inCart', { count: formatNumber(currentQty, i18n.language) }) : t('orders:cart.addToCart')}</button>
                   </div>
@@ -617,11 +630,10 @@ export function StudentMenuPage({ publicMode = false }) {
             )}
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {menuItems.map((item) => {
-              const availableStock = getAvailableStock(item, isPublic);
-              const isOrderable =
-                item.is_available && (isPublic || !item.track_inventory || availableStock > 0);
+              const availableStock = getAvailableStock(item);
+              const isOrderable = availableStock > 0;
               const name = getLocalizedText(item, 'name_en', 'name_hi', i18n.language);
               const desc = getLocalizedText(item, 'description_en', 'description_hi', i18n.language);
               const category = categories.find((entry) => entry.id === item.category_id);
@@ -631,8 +643,8 @@ export function StudentMenuPage({ publicMode = false }) {
               const selected = cartItems.find((entry) => entry.id === item.id);
               const quantity = selected?.quantity || 0;
               const quantityLimit = selected?.surplus_offer_id
-                ? Number(selected.max_quantity ?? 0)
-                : (isPublic ? Number.POSITIVE_INFINITY : availableStock);
+                ? (selected.max_quantity ?? Infinity)
+                : (availableStock);
               const demoImageUrl = getDemoMenuImage(item.name_en);
               const storedImageFailed = failedImageIds.has(`${item.id}:stored`);
               const demoImageFailed = failedImageIds.has(`${item.id}:demo`);
@@ -681,11 +693,11 @@ export function StudentMenuPage({ publicMode = false }) {
                         </span>
                       </div>
                       {desc && <p className="mt-2 text-sm leading-6 text-slate-600">{desc}</p>}
-                      {!isPublic && item.track_inventory && <p className="mt-2 text-sm font-medium text-slate-700">{t('menu:student.stockRemaining', { count: availableStock })}</p>}
+
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3">
                     <span
                       className={`inline-block rounded-full px-3 py-1.5 text-sm font-semibold ${
                         isOrderable
@@ -693,12 +705,15 @@ export function StudentMenuPage({ publicMode = false }) {
                           : 'bg-red-100 text-red-900'
                       }`}
                     >
-                      <span aria-hidden="true" className={`mr-1.5 inline-block h-2 w-2 rounded-full ${isOrderable ? 'bg-emerald-700' : 'bg-red-700'}`} />
-                      {isOrderable ? t('menu:student.availableTag') : item.track_inventory && availableStock === 0 ? t('menu:status.outOfStock') : t('menu:student.unavailableTag')}
+                      <span className={`transition-colors ${availableStock <= 3 ? 'text-red-800' : availableStock < 10 ? 'text-amber-900' : ''}`}>
+                        {item.remaining_quantity === 0 ? t('menu:scarcity.soldOut') : !isOrderable ? t('menu:student.unavailableTag')
+                          : availableStock === 1 ? t('menu:scarcity.last') : availableStock < 10 ? t('menu:scarcity.only', { count: availableStock }) : t('menu:student.availableTag')}
+                      </span>
                     </span>
 
-                    {isOrderable && quantity === 0 && (
-                      <button type="button" onClick={() => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), isPublic ? Number.POSITIVE_INFINITY : availableStock)} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900">{t('orders:cart.addToCart')}</button>
+                    {isOrderable && (item.selling_fast || item.campus_favourite) && <span className="text-xs font-semibold text-emerald-900">{t(item.selling_fast ? 'menu:scarcity.fast' : 'menu:scarcity.favourite')}</span>}
+                    {quantity === 0 && (
+                      <button type="button" disabled={!isOrderable} onClick={() => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), availableStock)} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900">{t('orders:cart.addToCart')}</button>
                     )}
                     {(isOrderable || selected?.surplus_offer_id) && quantity > 0 && (
                       <div className="flex min-h-11 items-center overflow-hidden rounded-lg border border-emerald-800" aria-label={t('orders:cart.quantitySelector', { name })}>
@@ -761,6 +776,24 @@ export function StudentMenuPage({ publicMode = false }) {
 export function StudentCartPage() {
   const { t, i18n } = useTranslation(['student', 'orders', 'common', 'menu']);
   const { shopId, items, totals, updateQuantity, removeItem, clearCart } = useCart();
+  const [catalog, setCatalog] = useState(null);
+  const hasCart = items.length > 0;
+  useEffect(() => {
+    if (!hasCart) return;
+    let active = true;
+    let timer;
+    async function refresh() {
+      try {
+        const [menu, offers] = await Promise.all([fetchPublicMenu(), fetchPublicSurplusOffers()]);
+        if (active && !menu.error) setCatalog({ items: menu.items, offers: offers.error ? null : offers.data });
+      } finally {
+        if (active) timer = window.setTimeout(refresh, 15000);
+      }
+    }
+    refresh();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [hasCart]);
+  const cartAdjusted = useStockLimits(items, updateQuantity, catalog?.items, catalog?.offers);
   const { profile } = useAuth();
   const location = useLocation();
   const [instructions, setInstructions] = useState('');
@@ -836,6 +869,7 @@ export function StudentCartPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
+      {cartAdjusted && <p role="status" className="text-sm text-amber-900">{t('menu:scarcity.adjusted')}</p>}
       <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="text-xl font-bold text-slate-900">{t('student:cart.title')}</h2>
         {items.length > 0 && (
@@ -871,7 +905,7 @@ export function StudentCartPage() {
                   <p className="text-xs text-slate-600">
                     {formatCurrencyPaise(item.price_paise, i18n.language)}
                   </p>
-                  {Number.isFinite(item.max_quantity) && <p className="mt-1 text-sm font-medium text-slate-700">{t('menu:student.stockRemaining', { count: item.max_quantity })}</p>}
+                  {Number.isFinite(item.max_quantity) && item.max_quantity < 10 && <p className="mt-1 text-sm font-medium text-slate-700">{t('menu:student.stockRemaining', { count: item.max_quantity })}</p>}
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -1373,11 +1407,8 @@ export function StudentOrdersPage() {
       const unavailable = [];
       for (const pastItem of order.order_items || []) {
         const item = liveItems.get(pastItem.food_item_id);
-        const inventory = Array.isArray(item?.inventory) ? item.inventory[0] : item?.inventory;
-        const stock = item?.track_inventory
-          ? Math.max(0, Number(inventory?.stock_quantity || 0) - Number(inventory?.reserved_quantity || 0))
-          : Number.MAX_SAFE_INTEGER;
-        if (!item || !item.is_available || (item.track_inventory && stock < 1)) {
+        const stock = getAvailableStock(item);
+        if (!item || stock <= 0) {
           unavailable.push(getLocalizedText(pastItem, 'name_snapshot_en', 'name_snapshot_hi', i18n.language));
           continue;
         }

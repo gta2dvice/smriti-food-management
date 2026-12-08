@@ -223,6 +223,11 @@ function QuickAvailabilityTab({ items, categories, canEdit, lang, t, onFeedback,
     );
   }
 
+  const lowStock = items.filter((item) => item.track_inventory && !item.is_archived)
+    .map((item) => ({ item, available: Math.max(0, (item.inventory?.stock_quantity || 0) - (item.inventory?.reserved_quantity || 0)) }))
+    .filter(({ available }) => available < 10)
+    .sort((a, b) => a.available - b.available);
+
   const normalizedSearch = search.trim().toLocaleLowerCase(lang === 'hi' ? 'hi-IN' : 'en-IN');
   const filteredItems = items.filter((item) => {
     const matchesCategory = categoryFilter === 'ALL' || item.category_id === categoryFilter;
@@ -232,6 +237,15 @@ function QuickAvailabilityTab({ items, categories, canEdit, lang, t, onFeedback,
 
   return (
     <div className="space-y-3">
+      {lowStock.length > 0 && <details className="rounded-xl border border-amber-200 bg-white p-3">
+        <summary className="min-h-11 cursor-pointer py-2 font-bold">{t('menu:scarcity.low')} ({lowStock.length})</summary>
+        <ul>{lowStock.map(({ item, available }) => <li key={item.id}>
+          <button className={`min-h-11 text-sm font-semibold ${available <= 3 ? 'text-red-800' : 'text-amber-900'}`}
+            onClick={() => { setCategoryFilter('ALL'); setSearch(getLocalizedText(item, 'name_en', 'name_hi', lang)); }}>
+            {getLocalizedText(item, 'name_en', 'name_hi', lang)} · {available === 0 ? t('menu:scarcity.soldOut') : available}
+          </button>
+        </li>)}</ul>
+      </details>}
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,0.7fr)]">
         <label className="sr-only" htmlFor="shopkeeper-menu-search">{t('menu:student.availabilitySearch')}</label>
         <input id="shopkeeper-menu-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t('menu:student.availabilitySearch')} className="min-h-12 rounded-lg border border-stone-300 bg-white px-4 text-base text-stone-950 placeholder:text-stone-500 focus:border-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-700/30" />
