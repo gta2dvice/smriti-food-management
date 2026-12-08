@@ -208,38 +208,8 @@ export async function archiveFoodItem(item) {
   return supabase.rpc('archive_food_item', { p_item_id: item.id });
 }
 
-export async function fetchStudentMenu() {
-  if (!supabase) return { shops: [], categories: [], items: [], error: null };
+export const fetchStudentMenu = fetchPublicMenu;
 
-  const [shopsRes, catsRes, itemsRes] = await Promise.all([
-    supabase.from('shops').select('id, code, name_en, name_hi').eq('is_active', true).order('name_en'),
-    supabase
-      .from('food_categories')
-      .select('id, shop_id, name_en, name_hi, description_en, description_hi, sort_order')
-      .eq('is_active', true)
-      .eq('is_archived', false)
-      .order('sort_order', { ascending: true })
-      .order('name_en', { ascending: true }),
-    supabase
-      .from('food_items')
-      .select(
-        'id, shop_id, category_id, name_en, name_hi, description_en, description_hi, price_paise, image_url, is_available, estimated_prep_minutes, track_inventory, inventory(stock_quantity, reserved_quantity)'
-      )
-      .eq('is_hidden', false)
-      .eq('is_archived', false)
-      .order('name_en', { ascending: true })
-  ]);
-
-  const error = shopsRes.error || catsRes.error || itemsRes.error || null;
-  return {
-    shops: shopsRes.data || [],
-    categories: catsRes.data || [],
-    items: itemsRes.data || [],
-    error
-  };
-}
-
-/** Public menu fields only; availability is derived without returning stock counts. */
 export async function fetchPublicMenu() {
   if (!supabase) return { shops: [], categories: [], items: [], error: new Error('Supabase is not configured.') };
 

@@ -115,6 +115,24 @@ test(
       assert.ifError(itemRes.error);
       const itemId = itemRes.data.item.id;
 
+      const guest = createClient(URL, ANON_KEY, { auth: { persistSession: false } });
+      for (let available = 10; available >= 1; available--) {
+        const updated = await sk1.client.rpc('update_food_item_stock', {
+          p_item_id: itemId, p_track_inventory: true, p_stock_quantity: available
+        });
+        assert.ifError(updated.error);
+        const menu = await guest.rpc('get_public_menu');
+        assert.ifError(menu.error);
+        const item = menu.data.items.find((entry) => entry.id === itemId);
+        assert.equal(item.remaining_quantity, available < 10 ? available : null);
+        assert.equal(item.selling_fast, false);
+        assert.equal(item.campus_favourite, false);
+        assert.equal('stock_quantity' in item || 'reserved_quantity' in item, false);
+      }
+      const rawInventory = await student.client.from('inventory').select('food_item_id').eq('food_item_id', itemId);
+      assert.ifError(rawInventory.error);
+      assert.deepEqual(rawInventory.data, []);
+
       // Stock -> 0 auto-disables
       const zeroRes = await sk1.client.rpc('update_food_item_stock', {
         p_item_id: itemId,

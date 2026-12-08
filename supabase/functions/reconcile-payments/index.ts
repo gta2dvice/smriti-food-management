@@ -32,6 +32,8 @@ Deno.serve(async (req: Request) => {
 
     // 1. Release expired 15-minute checkout inventory reservations
     const { data: releasedCount } = await adminClient.rpc('release_expired_reservations');
+    const { error: surplusExpiryError } = await adminClient.rpc('expire_surplus_offers');
+    if (surplusExpiryError) console.warn('Surplus allocation expiry failed', { code: surplusExpiryError.code });
 
     const cfClientId = Deno.env.get('CASHFREE_APP_ID');
     const cfClientSecret = Deno.env.get('CASHFREE_SECRET_KEY');
