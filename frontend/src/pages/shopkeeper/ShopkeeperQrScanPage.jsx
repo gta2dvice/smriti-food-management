@@ -6,7 +6,7 @@ import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n
 import { getLocalizedText } from '../../i18n/localizedContent.js';
 import { formatOrderToken } from '../../lib/orderToken.js';
 import { acceptOrder } from '../../services/orderService.js';
-import { inspectOrderQr } from '../../services/qrService.js';
+import { confirmPickupQr, inspectOrderQr } from '../../services/qrService.js';
 
 export default function ShopkeeperQrScanPage({ expectedOrder = null, onBusyChange }) {
   const { activeAssignment, isOnline, reloadOrders } = useOutletContext();
@@ -37,6 +37,7 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState(null);
   const [acceptError, setAcceptError] = useState(false);
+  const [handoverError, setHandoverError] = useState(false);
   const lang = i18n.language;
 
   const stopCamera = useCallback(async () => {
@@ -195,14 +196,60 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
     }
   }
 
+  async function handleConfirmHandover() {
+    const order = result?.outcome === 'INSPECTED' ? result.order : null;
+    if (!isOnline || !shopId || requestRef.current || !inspectedQrRef.current ||
+        order?.status !== 'READY_FOR_PICKUP' || order.payment_status !== 'PAID') return;
+
+    requestRef.current = true;
+    setBusy('confirm');
+    onBusyChange?.(true);
+    setHandoverError(false);
+    try {
+      const confirmed = await confirmPickupQr(inspectedQrRef.current, shopId, expectedOrder?.id ?? order.id);
+      if (!mountedRef.current) return;
+      if (confirmed?.outcome === 'COMPLETED' || confirmed?.outcome === 'ALREADY_COLLECTED') {
+        inspectedQrRef.current = '';
+        setResult(confirmed);
+        void reloadOrders?.().catch(() => {});
+      } else if (confirmed?.outcome && !['ERROR', 'OFFLINE'].includes(confirmed.outcome)) {
+        inspectedQrRef.current = '';
+        setResult(confirmed);
+      } else {
+        setHandoverError(true);
+      }
+    } catch {
+      if (mountedRef.current) setHandoverError(true);
+    } finally {
+      requestRef.current = false;
+      if (mountedRef.current) {
+        setBusy('');
+        onBusyChange?.(false);
+      }
+    }
+  }
+
   function handleScanNext() {
     inspectedQrRef.current = '';
     setAcceptError(false);
+    setHandoverError(false);
     setResult(null);
     setManualQr('');
   }
 
   const order = result?.outcome === 'INSPECTED' ? result.order : null;
+  const [clock, setClock] = useState(() => Date.now());
+  const placedAt = order?.placed_at;
+  useEffect(() => {
+    if (!placedAt) return undefined;
+    setClock(Date.now());
+    const timer = window.setInterval(() => setClock(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [placedAt]);
+  const placedAtMs = Date.parse(placedAt);
+  const elapsedMinutes = Number.isFinite(placedAtMs)
+    ? Math.max(0, Math.floor((clock - placedAtMs) / 60000))
+    : null;
   const scanNext = (
     <button type="button" disabled={Boolean(busy)} onClick={handleScanNext} className="min-h-11 rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-bold text-stone-900 disabled:opacity-50">
       {t('qr:scanner.scanNextBtn')}
@@ -224,7 +271,7 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
       <div id={readerId} className={cameraPhase !== 'idle' && !result ? 'w-full overflow-hidden rounded-xl border border-stone-300 bg-black' : 'hidden'} />
       {busy && (
         <p role="status" className="rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm font-semibold text-stone-800">
-          {t(busy === 'accept' ? 'qr:scanner.accepting' : 'qr:scanner.verifying')}
+          {t(busy === 'confirm' ? 'qr:scanner.confirming' : busy === 'accept' ? 'qr:scanner.accepting' : 'qr:scanner.verifying')}
         </p>
       )}
 
@@ -266,6 +313,9 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
             <div><dt>{t('qr:scanner.orderStatus')}</dt><dd className="font-bold">{t(`orders:status.${order.status}`)}</dd></div>
             <div><dt>{t('qr:scanner.verifiedPayment')}</dt><dd className="font-bold">{t(`orders:paymentStatus.${order.payment_status}`)}</dd></div>
             <div><dt>{t('orders:student.placedAt')}</dt><dd>{formatDateTimeIST(order.placed_at, lang)}</dd></div>
+            {order.customer_name && <div><dt>{t('orders:shopkeeper.customer')}</dt><dd>{order.customer_name}</dd></div>}
+            {order.payment_verified_at && <div><dt>{t('qr:scanner.paymentVerifiedAt')}</dt><dd>{formatDateTimeIST(order.payment_verified_at, lang)}</dd></div>}
+            {elapsedMinutes !== null && <div><dt>{t('qr:scanner.elapsedSincePlacement')}</dt><dd>{new Intl.NumberFormat(lang, { style: 'unit', unit: 'minute' }).format(elapsedMinutes)}</dd></div>}
             <div className="col-span-2"><dt>{t('qr:scanner.orderId')}</dt><dd className="break-all font-mono text-xs">{order.id}</dd></div>
           </dl>
           <h4 className="font-bold">{t('orders:student.itemsLabel')}</h4>
@@ -287,10 +337,16 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
             <div className="text-sm"><h4 className="font-bold">{t('orders:shopkeeper.instructions')}</h4><p className="whitespace-pre-wrap break-words">{order.special_instructions}</p></div>
           )}
           {acceptError && <p role="alert" className="text-sm text-red-800">{t('qr:scanner.acceptFailed')}</p>}
+          {handoverError && <p role="alert" className="text-sm text-red-800">{t('qr:scanner.confirmFailed')}</p>}
           <div className="flex flex-wrap gap-2">
             {order.status === 'NEW' && order.payment_status === 'PAID' && (
               <button type="button" disabled={!isOnline || Boolean(busy)} onClick={() => void handleAccept()} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
                 {t('orders:shopkeeper.acceptBtn')}
+              </button>
+            )}
+            {order.status === 'READY_FOR_PICKUP' && order.payment_status === 'PAID' && (
+              <button type="button" disabled={!isOnline || Boolean(busy)} onClick={() => void handleConfirmHandover()} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                {t('qr:scanner.confirmHandoverBtn')}
               </button>
             )}
             {scanNext}
@@ -298,7 +354,15 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
         </section>
       )}
 
-      {result && !order && (
+      {(result?.outcome === 'COMPLETED' || result?.outcome === 'ALREADY_COLLECTED') && (
+        <section role="status" className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 text-stone-950">
+          <h3 className="text-lg font-bold">{t(result.outcome === 'COMPLETED' ? 'qr:scanner.completedTitle' : 'qr:scanner.alreadyCollectedTitle')}</h3>
+          {result.collected_at && <p>{t('qr:scanner.collectedAt')} · {formatDateTimeIST(result.collected_at, lang)}</p>}
+          {scanNext}
+        </section>
+      )}
+
+      {result && !order && !['COMPLETED', 'ALREADY_COLLECTED'].includes(result.outcome) && (
         <section role="alert" className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4 text-red-950">
           <h3 className="text-lg font-bold">{t('qr:scanner.errorTitle')}</h3>
           <p className="text-sm leading-6">{t([`qr:scanner.errors.${result.code || result.error}`, 'qr:scanner.inspectionFailed'])}</p>

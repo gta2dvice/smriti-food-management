@@ -6,7 +6,7 @@ import { supabase } from '../../lib/supabase.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCart } from '../../contexts/CartContext.jsx';
 import { ROLES } from '../../lib/roles.js';
-import { getStudentPaymentOrderId, saveAuthReturnPath } from '../../lib/authNavigation.js';
+import { saveAuthReturnPath } from '../../lib/authNavigation.js';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText, matchesLocalizedSearch } from '../../i18n/localizedContent.js';
 import LoadingState from '../../components/common/LoadingState.jsx';
@@ -823,11 +823,17 @@ export function StudentCartPage() {
     setErrorMsg('');
     setSubmitting(true);
 
-    const { data, error } = await initiateCheckoutAndPay({
-      shopId,
-      items,
-      specialInstructions: instructions
-    });
+    let result;
+    try {
+      result = await initiateCheckoutAndPay({
+        shopId,
+        items,
+        specialInstructions: instructions,
+        studentId: profile.id
+      });
+    } catch {
+      result = { error: new Error('Checkout could not be opened.') };
+    }
 
     checkoutRequestInFlightRef.current = false;
     setSubmitting(false);
@@ -842,10 +848,10 @@ export function StudentCartPage() {
     }
 
     clearCheckoutIntent();
-    clearCart();
-    const params = new globalThis.URLSearchParams({ smriti_order_id: data.order_id });
-    navigate(`/student/orders?${params}`);
-  }, [shopId, items, profile?.role, navigate, instructions, t, clearCart]);
+    if (result?.data?.order_id) {
+      navigate(`/student/orders?smriti_order_id=${encodeURIComponent(result.data.order_id)}`);
+    }
+  }, [shopId, items, profile, navigate, instructions, t]);
 
   useEffect(() => {
     if (items.length === 0) {
@@ -1104,13 +1110,13 @@ export function StudentOrdersPage() {
   const { profile } = useAuth();
   const { removePurchasedItems, addItems, shopId: cartShopId, items: cartItems } = useCart();
   const [searchParams, setSearchParams] = useSearchParams();
-  const returnedOrderId = getStudentPaymentOrderId(searchParams);
+  const returnedOrderId = getSmritiOrderIdFromReturn(searchParams);
   const [orders, setOrders] = useState([]);
   const [activeOrderTab, setActiveOrderTab] = useState('active');
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [paymentState, setPaymentState] = useState(() => (
-    returnedOrderId || readPendingPaidOrderId() ? 'checking' : 'idle'
+    returnedOrderId || readPendingPaymentOrderId() ? 'checking' : 'idle'
   ));
   const [paymentConfirmedOrderId, setPaymentConfirmedOrderId] = useState('');
   const [notice, setNotice] = useState('');
@@ -1118,7 +1124,12 @@ export function StudentOrdersPage() {
   const [qrState, setQrState] = useState({});
   const [queueEstimates, setQueueEstimates] = useState({});
   const [queueError, setQueueError] = useState(false);
-  const paymentOrderIdRef = useRef(returnedOrderId || readPendingPaidOrderId());
+  const [retryingPaymentId, setRetryingPaymentId] = useState('');
+  const [retryablePaymentIds, setRetryablePaymentIds] = useState(() => new Set());
+  const [reorderingOrderId, setReorderingOrderId] = useState('');
+  const [reorderMessage, setReorderMessage] = useState('');
+  const [reorderMessageOrderId, setReorderMessageOrderId] = useState('');
+  const paymentOrderIdRef = useRef(returnedOrderId || readPendingPaymentOrderId());
   const verifiedReturnProcessedRef = useRef('');
   const paymentVerifyInFlightRef = useRef(new Set());
   const paymentRetryInFlightRef = useRef(new Set());

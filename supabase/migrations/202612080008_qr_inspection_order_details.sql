@@ -1,5 +1,5 @@
 -- Order inspection is separate from the strict, atomic pickup workflow.
-CREATE FUNCTION public.inspect_order_qr(
+CREATE OR REPLACE FUNCTION public.inspect_order_qr(
   p_token_hash TEXT,
   p_shop_id UUID,
   p_expected_order_id UUID DEFAULT NULL
@@ -14,6 +14,7 @@ DECLARE
   v_token public.qr_tokens;
   v_order public.orders;
   v_items JSONB;
+  v_payment_verified_at TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_token FROM public.qr_tokens WHERE token_hash = p_token_hash;
   IF NOT FOUND THEN
@@ -36,10 +37,11 @@ BEGIN
   IF v_order.payment_status IN ('REFUND_ELIGIBLE', 'REFUND_PENDING') THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'QR_REFUND_IN_PROGRESS');
   END IF;
-  IF v_order.payment_status <> 'PAID' OR NOT EXISTS (
-    SELECT 1 FROM public.payments
-    WHERE order_id = v_order.id AND status = 'PAID' AND verified_at IS NOT NULL
-  ) THEN
+  SELECT MAX(p.verified_at) INTO v_payment_verified_at
+  FROM public.payments p
+  WHERE p.order_id = v_order.id AND p.status = 'PAID';
+
+  IF v_order.payment_status <> 'PAID' OR v_payment_verified_at IS NULL THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'QR_UNPAID');
   END IF;
   IF v_token.status = 'USED' OR v_order.status = 'COMPLETED' THEN
@@ -72,6 +74,8 @@ BEGIN
     'order', jsonb_build_object(
       'id', v_order.id,
       'order_number', v_order.order_number,
+      'customer_name', v_order.customer_name_snapshot,
+      'payment_verified_at', v_payment_verified_at,
       'customer_token_number', v_order.customer_token_number,
       'token_business_date', v_order.token_business_date,
       'status', v_order.status,
