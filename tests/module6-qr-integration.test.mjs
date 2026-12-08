@@ -21,7 +21,7 @@ test(
   'Live Module 6: QR persistence, read-only order inspection, and atomic double-scan prevention',
   {
     skip: !HAS_LIVE_ENV
-      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY with current migrations, qr-get-token, and qr-verify deployed'
+      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY with current migrations, qr-get-token, qr-verify, and qr-confirm deployed'
       : false
   },
   async () => {
@@ -155,6 +155,11 @@ test(
         client.functions.invoke('qr-verify', {
           body: { mode: 'inspect', raw_qr: rawQr, shop_id: shopId, expected_order_id: expectedOrderId }
         });
+      const confirm = (client = sk1.client, shopId = s1.id, expectedOrderId = orderId) =>
+        client.functions.invoke('qr-confirm', {
+          body: { raw_qr: payload, shop_id: shopId, expected_order_id: expectedOrderId }
+        });
+      const responseBody = (response) => response.error ? response.error.context.json() : response.data;
       async function expectInspection(status) {
         const { data, error } = await inspect(sk1.client, s1.id);
         assert.ifError(error);
@@ -174,6 +179,7 @@ test(
         p_token_hash: qrRow.token_hash, p_shop_id: s1.id
       });
       assert.equal(premature.data.code, 'QR_INELIGIBLE');
+      assert.equal((await responseBody(await confirm())).code, 'QR_INELIGIBLE');
       for (const [response, expected] of [
         [await inspect(sk2.client, s2.id), 'QR_WRONG_SHOP'],
         [await inspect(sk1.client, s1.id, s2.id), 'QR_ORDER_MISMATCH'],
@@ -204,6 +210,7 @@ test(
       assert.equal((await expired.error.context.json()).error, 'QR_EXPIRED');
       const expiredInspection = await inspect(sk1.client, s1.id);
       assert.equal((await expiredInspection.error.context.json()).code, 'QR_EXPIRED');
+      assert.equal((await responseBody(await confirm())).code, 'QR_EXPIRED');
       const restoredRow = await admin.from('qr_tokens')
         .update({ expires_at: qrRow.expires_at }).eq('id', qrRow.id);
       assert.ifError(restoredRow.error);
@@ -214,6 +221,8 @@ test(
         p_shop_id: s2.id
       });
       assert.equal(wrongShop.data.outcome, 'WRONG_SHOP');
+      assert.equal((await responseBody(await confirm(sk2.client, s2.id))).code, 'QR_WRONG_SHOP');
+      assert.equal((await responseBody(await confirm(sk1.client, s1.id, s2.id))).code, 'QR_ORDER_MISMATCH');
 
       // Valid preview returns VERIFIED
       const verified = await admin.rpc('verify_pickup_qr', {
@@ -223,20 +232,8 @@ test(
       assert.equal(verified.data.outcome, 'VERIFIED');
 
       // Concurrent double-scan: strictly 1 COMPLETED, 1 ALREADY_COLLECTED
-      const [scan1, scan2] = await Promise.all([
-        admin.rpc('confirm_pickup_qr', {
-          p_token_hash: qrRow.token_hash,
-          p_staff_id: sk1.id,
-          p_shop_id: s1.id
-        }),
-        admin.rpc('confirm_pickup_qr', {
-          p_token_hash: qrRow.token_hash,
-          p_staff_id: sk1.id,
-          p_shop_id: s1.id
-        })
-      ]);
-
-      const outcomes = [scan1.data.outcome, scan2.data.outcome].sort();
+      const responses = await Promise.all([confirm(), confirm()]);
+      const outcomes = (await Promise.all(responses.map(responseBody))).map((body) => body.outcome).sort();
       assert.deepEqual(outcomes, ['ALREADY_COLLECTED', 'COMPLETED']);
 
       // Subsequent verify reports ALREADY_COLLECTED
@@ -245,6 +242,9 @@ test(
         p_shop_id: s1.id
       });
       assert.equal(rescan.data.outcome, 'ALREADY_COLLECTED');
+      const inspectedAgain = await responseBody(await inspect(sk1.client, s1.id));
+      assert.equal(inspectedAgain.outcome, 'ALREADY_COLLECTED');
+      assert.ok(inspectedAgain.collected_at);
     } finally {
       for (const sid of shopIds) {
         const orderIds = (await admin.from('orders').select('id').eq('shop_id', sid)).data?.map((o) => o.id) || [];

@@ -89,6 +89,14 @@ Deno.serve(async (req: Request) => {
         console.error('QR inspection failed', { code: error?.code ?? 'NO_RESULT' });
         return jsonResponse({ error: 'VERIFY_FAILED' }, 500);
       }
+      if (data.outcome === 'ALREADY_COLLECTED') {
+        const { data: collectedToken } = await adminClient
+          .from('qr_tokens')
+          .select('used_at')
+          .eq('id', qrRow.id)
+          .maybeSingle();
+        if (collectedToken?.used_at) data.collected_at = collectedToken.used_at;
+      }
       const status = data.ok ? 200 : data.outcome === 'WRONG_SHOP' ? 403 : 409;
       return jsonResponse(data, status);
     }

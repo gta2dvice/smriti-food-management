@@ -137,7 +137,7 @@ test('order-specific QR confirmation checks the selected order inside the locked
 });
 
 test('inspection is read-only, scoped to verified paid orders, and separate from strict pickup', () => {
-  const migration = fs.readFileSync(path.join(ROOT, 'supabase/migrations/202612080001_read_only_order_qr_inspection.sql'), 'utf8');
+  const migration = fs.readFileSync(path.join(ROOT, 'supabase/migrations/202612080007_read_only_order_qr_inspection.sql'), 'utf8');
   assert.match(migration, /STABLE/);
   assert.match(migration, /v_order\.shop_id IS DISTINCT FROM p_shop_id/);
   assert.match(migration, /v_order\.id <> p_expected_order_id/);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getStudentPaymentOrderId, isStudentPaymentReturnPath, resolveAuthReturnPath } from './authNavigation.js';
+import { isStudentPaymentReturnPath, resolveAuthReturnPath } from './authNavigation.js';
+import { getSmritiOrderIdFromReturn } from './paymentReturn.js';
 
 test('student sign-in restores payment return parameters and uses the Smriti UUID', () => {
   const orderId = '11111111-1111-4111-8111-111111111111';
@@ -12,8 +13,8 @@ test('student sign-in restores payment return parameters and uses the Smriti UUI
   assert.equal(resolveAuthReturnPath({ profile: student, path: legacyPath }), legacyPath);
   assert.equal(resolveAuthReturnPath({ profile: { role: 'SUPER_ADMIN' }, path }), null);
   assert.equal(resolveAuthReturnPath({ profile: null, path }), null);
-  assert.equal(getStudentPaymentOrderId(new URLSearchParams(path.split('?')[1])), orderId);
-  assert.equal(getStudentPaymentOrderId(new URLSearchParams(`order_id=${providerId}`)), null);
+  assert.equal(getSmritiOrderIdFromReturn(new URLSearchParams(path.split('?')[1])), orderId);
+  assert.equal(getSmritiOrderIdFromReturn(new URLSearchParams(`order_id=${providerId}`)), '');
   assert.equal(isStudentPaymentReturnPath(path + '&next=%2Fadmin'), false);
   assert.equal(isStudentPaymentReturnPath(path.replace('/student/orders', '//external.example/student/orders')), false);
 });

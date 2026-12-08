@@ -14,13 +14,15 @@ const LOCAL_CHECKOUT_ORIGINS = new Set([
   'http://127.0.0.1:5174'
 ]);
 
-export function resolveCashfreeReturnOrigin({ mode, requestOrigin, appPublicUrl }) {
-  if (String(mode).toLowerCase() === 'sandbox' && LOCAL_CHECKOUT_ORIGINS.has(requestOrigin)) {
-    return requestOrigin;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function resolveCashfreeReturnOrigin({ cashfreeMode = 'sandbox', requestUrl, configuredUrl } = {}) {
+  if (String(cashfreeMode).toLowerCase() === 'sandbox' && LOCAL_CHECKOUT_ORIGINS.has(requestUrl)) {
+    return requestUrl;
   }
 
   try {
-    const configured = new URL(appPublicUrl);
+    const configured = new URL(configuredUrl);
     if (configured.protocol === 'https:' && !configured.username && !configured.password &&
         configured.pathname === '/' && !configured.search && !configured.hash) {
       return configured.origin;
@@ -31,11 +33,13 @@ export function resolveCashfreeReturnOrigin({ mode, requestOrigin, appPublicUrl 
   return null;
 }
 
-export function buildCashfreeReturnUrl(origin, orderId, providerOrderId) {
-  const url = new URL('/student/orders', origin);
-  url.searchParams.set('smriti_order_id', orderId);
-  url.searchParams.set('cf_order_id', providerOrderId);
-  return url.href;
+export function buildCashfreeReturnUrl(returnOrigin, orderId) {
+  if (!UUID_PATTERN.test(String(orderId || ''))) {
+    throw new Error('Invalid Smriti order reference.');
+  }
+  const origin = resolveCashfreeReturnOrigin({ configuredUrl: returnOrigin, requestUrl: returnOrigin });
+  if (!origin) throw new Error('Invalid payment return origin.');
+  return `${origin}/student/orders?smriti_order_id=${encodeURIComponent(orderId)}&order_id={order_id}`;
 }
 
 export function paiseToCashfreeAmount(paise) {

@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  buildCashfreeReturnUrl,
   CASHFREE_API_VERSION,
   buildCashfreeReturnUrl,
   parseCashfreeWebhookPayload,
@@ -17,29 +16,28 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 
 test('Cashfree uses approved loopback origins only in sandbox and otherwise uses configured HTTPS', () => {
   const appPublicUrl = 'https://smriti.example.com';
-  const sandbox = (requestOrigin) => resolveCashfreeReturnOrigin({ mode: 'sandbox', requestOrigin, appPublicUrl });
+  const sandbox = (requestUrl) => resolveCashfreeReturnOrigin({ cashfreeMode: 'sandbox', requestUrl, configuredUrl: appPublicUrl });
   for (const local of ['http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173']) {
     assert.equal(sandbox(local), local);
-    assert.equal(resolveCashfreeReturnOrigin({ mode: 'production', requestOrigin: local, appPublicUrl }), appPublicUrl);
+    assert.equal(resolveCashfreeReturnOrigin({ cashfreeMode: 'production', requestUrl: local, configuredUrl: appPublicUrl }), appPublicUrl);
   }
   for (const origin of [appPublicUrl, 'https://external.example', 'http://localhost:8000', 'http://localhost:5173@evil.example']) {
     assert.equal(sandbox(origin), appPublicUrl);
   }
   for (const invalid of [null, 'http://localhost:5173', 'https://smriti.example.com/admin', 'https://user@smriti.example.com']) {
     assert.equal(resolveCashfreeReturnOrigin({
-      mode: 'production', requestOrigin: 'http://localhost:5173', appPublicUrl: invalid
+      cashfreeMode: 'production', requestUrl: 'http://localhost:5173', configuredUrl: invalid
     }), null);
   }
 });
 
 test('Cashfree return URL carries the database order ID on Student Orders', () => {
   const orderId = '11111111-1111-4111-8111-111111111111';
-  const providerId = `cf_${orderId.replace(/-/g, '')}`;
-  const url = new URL(buildCashfreeReturnUrl('http://localhost:5173', orderId, providerId));
+  const url = new URL(buildCashfreeReturnUrl('http://localhost:5173', orderId));
   assert.equal(url.origin, 'http://localhost:5173');
   assert.equal(url.pathname, '/student/orders');
   assert.equal(url.searchParams.get('smriti_order_id'), orderId);
-  assert.equal(url.searchParams.get('cf_order_id'), providerId);
+  assert.equal(url.searchParams.get('order_id'), '{order_id}');
 });
 
 test('Cashfree webhook signature verification accepts valid HMAC-SHA256 and blocks tampering/replay', async () => {

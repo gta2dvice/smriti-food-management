@@ -150,15 +150,12 @@ export default function LoginPage({ flow = null }) {
         }
       }
 
-      if (isPaymentReturn) {
-        const paymentPath = resolveAuthReturnPath({
-          profile: result.profile,
-          staffAssignments: result.staffAssignments,
-          path: requestedPath
-        });
-        if (paymentPath) navigate(paymentPath, { replace: true });
-        return;
-      }
+      const safeReturnPath = resolveAuthReturnPath({
+        profile: result.profile,
+        staffAssignments: result.staffAssignments,
+        path: requestedPath
+      });
+      if (isPaymentReturn && !safeReturnPath) return;
 
       navigate(
         safeReturnPath || (flow === 'admin' || intendedRole === 'admin'

@@ -50,7 +50,10 @@ test('scanner opens automatically and inspects the full camera frame without con
   assert.match(scanner, /inspectOrderQr\(payload, shopId, expectedOrder\?\.id\)/);
   assert.match(scanner, /onClick=\{\(\) => void handleAccept\(\)\}/);
   assert.match(scanner, /await acceptOrder\(order\.id\)/);
-  assert.doesNotMatch(scanner, /confirmPickupQr|markOrderPreparing|markOrderReady/);
+  assert.doesNotMatch(scanner.slice(scanner.indexOf('async function performScan'), scanner.indexOf('async function handleAccept')), /confirmPickupQr/);
+  assert.match(scanner, /order\.status === 'READY_FOR_PICKUP' && order\.payment_status === 'PAID'[\s\S]*?onClick=\{\(\) => void handleConfirmHandover\(\)\}/);
+  assert.match(scanner, /confirmPickupQr\(inspectedQrRef\.current, shopId, expectedOrder\?\.id \?\? order\.id\)/);
+  assert.doesNotMatch(scanner, /markOrderPreparing|markOrderReady/);
   assert.match(dashboard, /<ShopkeeperQrScanPage expectedOrder=\{scanningOrder\}/);
 });
 
