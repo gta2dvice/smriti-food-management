@@ -4,12 +4,41 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildCashfreeReturnUrl,
   CASHFREE_API_VERSION,
   parseCashfreeWebhookPayload,
+  resolveCashfreeReturnOrigin,
   verifyCashfreeWebhookSignature
 } from '../supabase/functions/_shared/cashfree.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+
+test('Cashfree uses approved loopback origins only in sandbox and otherwise uses configured HTTPS', () => {
+  const appPublicUrl = 'https://smriti.example.com';
+  const sandbox = (requestOrigin) => resolveCashfreeReturnOrigin({ mode: 'sandbox', requestOrigin, appPublicUrl });
+  for (const local of ['http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173']) {
+    assert.equal(sandbox(local), local);
+    assert.equal(resolveCashfreeReturnOrigin({ mode: 'production', requestOrigin: local, appPublicUrl }), appPublicUrl);
+  }
+  for (const origin of [appPublicUrl, 'https://external.example', 'http://localhost:8000', 'http://localhost:5173@evil.example']) {
+    assert.equal(sandbox(origin), appPublicUrl);
+  }
+  for (const invalid of [null, 'http://localhost:5173', 'https://smriti.example.com/admin', 'https://user@smriti.example.com']) {
+    assert.equal(resolveCashfreeReturnOrigin({
+      mode: 'production', requestOrigin: 'http://localhost:5173', appPublicUrl: invalid
+    }), null);
+  }
+});
+
+test('Cashfree return URL carries the database order ID on Student Orders', () => {
+  const orderId = '11111111-1111-4111-8111-111111111111';
+  const providerId = `cf_${orderId.replace(/-/g, '')}`;
+  const url = new URL(buildCashfreeReturnUrl('http://localhost:5173', orderId, providerId));
+  assert.equal(url.origin, 'http://localhost:5173');
+  assert.equal(url.pathname, '/student/orders');
+  assert.equal(url.searchParams.get('smriti_order_id'), orderId);
+  assert.equal(url.searchParams.get('cf_order_id'), providerId);
+});
 
 test('Cashfree webhook signature verification accepts valid HMAC-SHA256 and blocks tampering/replay', async () => {
   const secret = 'cf_test_secret_key_12345';

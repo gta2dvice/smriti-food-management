@@ -7,6 +7,37 @@ export function getCashfreeBaseUrl(mode = 'sandbox') {
     : 'https://sandbox.cashfree.com/pg';
 }
 
+const LOCAL_CHECKOUT_ORIGINS = new Set([
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174'
+]);
+
+export function resolveCashfreeReturnOrigin({ mode, requestOrigin, appPublicUrl }) {
+  if (String(mode).toLowerCase() === 'sandbox' && LOCAL_CHECKOUT_ORIGINS.has(requestOrigin)) {
+    return requestOrigin;
+  }
+
+  try {
+    const configured = new URL(appPublicUrl);
+    if (configured.protocol === 'https:' && !configured.username && !configured.password &&
+        configured.pathname === '/' && !configured.search && !configured.hash) {
+      return configured.origin;
+    }
+  } catch {
+    // An invalid or missing deployment origin cannot be used for checkout.
+  }
+  return null;
+}
+
+export function buildCashfreeReturnUrl(origin, orderId, providerOrderId) {
+  const url = new URL('/student/orders', origin);
+  url.searchParams.set('smriti_order_id', orderId);
+  url.searchParams.set('cf_order_id', providerOrderId);
+  return url.href;
+}
+
 export function paiseToCashfreeAmount(paise) {
   return Number((Number(paise) / 100).toFixed(2));
 }

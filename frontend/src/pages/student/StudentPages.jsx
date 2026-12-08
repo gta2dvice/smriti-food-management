@@ -6,7 +6,7 @@ import { supabase } from '../../lib/supabase.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCart } from '../../contexts/CartContext.jsx';
 import { ROLES } from '../../lib/roles.js';
-import { saveAuthReturnPath } from '../../lib/authNavigation.js';
+import { getStudentPaymentOrderId, saveAuthReturnPath } from '../../lib/authNavigation.js';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText, matchesLocalizedSearch } from '../../i18n/localizedContent.js';
 import LoadingState from '../../components/common/LoadingState.jsx';
@@ -491,7 +491,7 @@ export function StudentCartPage() {
     setErrorMsg('');
     setSubmitting(true);
 
-    const { error } = await initiateCheckoutAndPay({
+    const { data, error } = await initiateCheckoutAndPay({
       shopId,
       items,
       specialInstructions: instructions
@@ -507,7 +507,8 @@ export function StudentCartPage() {
 
     clearCheckoutIntent();
     clearCart();
-    navigate('/student/orders');
+    const params = new globalThis.URLSearchParams({ smriti_order_id: data.order_id });
+    navigate(`/student/orders?${params}`);
   }, [shopId, items, profile?.role, navigate, instructions, t, clearCart]);
 
   useEffect(() => {
@@ -766,12 +767,13 @@ export function StudentOrdersPage() {
   const { t, i18n } = useTranslation(['student', 'orders', 'qr', 'common', 'feedback']);
   const { profile } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  const returnedOrderId = getStudentPaymentOrderId(searchParams);
   const [orders, setOrders] = useState([]);
   const [activeOrderTab, setActiveOrderTab] = useState('active');
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [paymentState, setPaymentState] = useState(() => (
-    searchParams.get('order_id') || readPendingPaidOrderId() ? 'checking' : 'idle'
+    returnedOrderId || readPendingPaidOrderId() ? 'checking' : 'idle'
   ));
   const [paymentConfirmedOrderId, setPaymentConfirmedOrderId] = useState('');
   const [notice, setNotice] = useState('');
@@ -779,7 +781,7 @@ export function StudentOrdersPage() {
   const [qrState, setQrState] = useState({});
   const [queueEstimates, setQueueEstimates] = useState({});
   const [queueError, setQueueError] = useState(false);
-  const paymentOrderIdRef = useRef(searchParams.get('order_id') || readPendingPaidOrderId());
+  const paymentOrderIdRef = useRef(returnedOrderId || readPendingPaidOrderId());
   const verifiedReturnProcessedRef = useRef('');
 
   const loadOrders = useCallback(async ({ showLoading = false } = {}) => {
@@ -873,7 +875,6 @@ export function StudentOrdersPage() {
   }, [loadOrders, refreshQueueEstimates]);
 
   useEffect(() => {
-    const returnedOrderId = searchParams.get('order_id');
     if (returnedOrderId) {
       paymentOrderIdRef.current = returnedOrderId;
       savePendingPaidOrderId(returnedOrderId);
@@ -888,7 +889,7 @@ export function StudentOrdersPage() {
       return;
     }
     void loadOrders({ showLoading: true });
-  }, [loadOrders, searchParams, setSearchParams, verifyAndLoadPaymentOrder]);
+  }, [loadOrders, returnedOrderId, setSearchParams, verifyAndLoadPaymentOrder]);
 
   useEffect(() => {
     refreshQueueEstimates();
@@ -973,25 +974,16 @@ export function StudentOrdersPage() {
       return;
     }
 
-    setQrState((prev) => ({ ...prev, [orderId]: { open: true, loading: true, error: '' } }));
+    const loadingTicket = { open: true, loading: true };
+    setQrState((prev) => ({ ...prev, [orderId]: loadingTicket }));
     const res = await fetchOrderQrToken(orderId);
-    if (!res?.qr_payload) {
-      setQrState((prev) => ({
-        ...prev,
-        [orderId]: { open: true, loading: false, error: t('qr:student.loadError') }
-      }));
-      return;
-    }
-    setQrState((prev) => ({
-      ...prev,
-      [orderId]: {
-        open: true,
-        loading: false,
-        payload: res.qr_payload,
-        expiresAt: res.expires_at,
-        error: ''
-      }
-    }));
+    const ticket = res?.qr_payload
+      ? { open: true, payload: res.qr_payload, expiresAt: res.expires_at }
+      : { open: true, errorCode: res?.error || res?.code || 'QR_ISSUE_FAILED' };
+    setQrState((prev) => {
+      if (prev[orderId] !== loadingTicket) return prev;
+      return { ...prev, [orderId]: ticket };
+    });
   }
 
   const isPaymentRecovery = paymentState === 'checking' || paymentState === 'retrieving';
@@ -1153,22 +1145,25 @@ export function StudentOrdersPage() {
                     {qrState[order.id]?.open && (
                       <section aria-label={t('qr:student.ticketTitle')} className="qr-code-surface mt-3 rounded-xl p-4 sm:p-6">
                         <div className="mx-auto max-w-md text-center">
-                          <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-700">{t('qr:student.ticketTitle')}</h3>
-                          <p className="mt-1 break-words text-3xl font-extrabold tracking-tight text-stone-950">{formatOrderToken(order) || t('orders:student.tokenPending')}</p>
-                          <p className="mt-1 break-words text-base font-bold text-stone-950">{getLocalizedText(order.shops, 'name_en', 'name_hi', i18n.language)}</p>
-                          <p className="mt-1 text-sm font-semibold text-stone-800">{t(`orders:status.${order.status}`)}</p>
+                          <h3 className="text-xs font-semibold uppercase tracking-wide">{t('qr:student.ticketTitle')}</h3>
+                          <p className="mt-1 break-words text-3xl font-extrabold tracking-tight">{formatOrderToken(order) || t('orders:student.tokenPending')}</p>
+                          <p className="mt-1 break-words text-base font-bold">{getLocalizedText(order.shops, 'name_en', 'name_hi', i18n.language)}</p>
+                          <p className="mt-1 text-sm font-semibold">{t(`orders:status.${order.status}`)}</p>
                         </div>
                         {qrState[order.id]?.loading ? (
-                          <p role="status" className="mt-4 text-center text-sm text-stone-700">{t('qr:student.loadingQr')}</p>
-                        ) : qrState[order.id]?.error ? (
-                          <p role="alert" className="mt-4 text-center text-sm font-medium text-red-800">{qrState[order.id].error}</p>
+                          <p role="status" className="mt-4 text-center text-sm">{t('qr:student.loadingQr')}</p>
+                        ) : qrState[order.id]?.errorCode ? (
+                          <p role="alert" className="qr-ticket-error mt-4 text-center text-sm font-medium">
+                            {t([`qr:student.errors.${qrState[order.id].errorCode}`, 'qr:student.loadError'])}
+                          </p>
                         ) : (
                           <>
-                            <div className="mx-auto mt-4 w-fit rounded-lg bg-white p-5">
-                              <QRCodeSVG value={qrState[order.id].payload} size={208} level="M" title={t('qr:student.ticketTitle')} />
+                            <div className="mx-auto mt-4 w-fit max-w-full">
+                              <QRCodeSVG value={qrState[order.id].payload} size={240} level="M" marginSize={4}
+                                fgColor="#000000" bgColor="#ffffff" className="h-auto max-w-full" title={t('qr:student.ticketTitle')} />
                             </div>
-                            <p className="mx-auto mt-4 max-w-md text-center text-sm leading-5 text-stone-800">{t('qr:student.instruction')}</p>
-                            <p className="mt-2 text-center text-xs text-stone-700">
+                            <p className="mx-auto mt-4 max-w-md text-center text-sm leading-5">{t('qr:student.instruction')}</p>
+                            <p className="mt-2 text-center text-xs">
                               {t('qr:student.expiresAt')}: {formatDateTimeIST(qrState[order.id].expiresAt, i18n.language)}
                             </p>
                           </>

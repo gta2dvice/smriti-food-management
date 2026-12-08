@@ -186,6 +186,8 @@
   border: 1px solid #dbe2df;
 }
 
+.qr-ticket-error { color: #991b1b; }
+
 @keyframes smriti-shimmer {
   to { background-position-x: -220%; }
 }

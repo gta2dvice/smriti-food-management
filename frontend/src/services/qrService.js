@@ -32,11 +32,24 @@ async function invokeQrFunction(fnName, body) {
 }
 
 export async function fetchOrderQrToken(orderId) {
-  return invokeQrFunction('qr-get-token', { order_id: orderId });
+  try {
+    return await invokeQrFunction('qr-get-token', { order_id: orderId });
+  } catch {
+    return { ok: false, code: 'NETWORK_ERROR' };
+  }
 }
 
 export async function verifyPickupQr(rawQr, shopId, expectedOrderId = null) {
   return invokeQrFunction('qr-verify', {
+    raw_qr: rawQr,
+    shop_id: shopId,
+    expected_order_id: expectedOrderId
+  });
+}
+
+export async function inspectOrderQr(rawQr, shopId, expectedOrderId = null) {
+  return invokeQrFunction('qr-verify', {
+    mode: 'inspect',
     raw_qr: rawQr,
     shop_id: shopId,
     expected_order_id: expectedOrderId

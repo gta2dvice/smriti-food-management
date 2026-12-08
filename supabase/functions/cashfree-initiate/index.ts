@@ -1,9 +1,11 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { HttpAuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
 import {
+  buildCashfreeReturnUrl,
   CASHFREE_API_VERSION,
   getCashfreeBaseUrl,
-  paiseToCashfreeAmount
+  paiseToCashfreeAmount,
+  resolveCashfreeReturnOrigin
 } from '../_shared/cashfree.mjs';
 
 Deno.serve(async (req: Request) => {
@@ -25,11 +27,22 @@ Deno.serve(async (req: Request) => {
     const cfClientId = Deno.env.get('CASHFREE_APP_ID');
     const cfClientSecret = Deno.env.get('CASHFREE_SECRET_KEY');
     const cfMode = Deno.env.get('CASHFREE_ENV') || 'sandbox';
-    const returnBaseUrl = Deno.env.get('APP_PUBLIC_URL') || body.return_base_url || 'http://localhost:5173';
+    const returnOrigin = resolveCashfreeReturnOrigin({
+      mode: cfMode,
+      requestOrigin: req.headers.get('Origin'),
+      appPublicUrl: Deno.env.get('APP_PUBLIC_URL')
+    });
 
     if (!cfClientId || !cfClientSecret) {
       return jsonResponse(
         { error: 'PAYMENT_GATEWAY_NOT_CONFIGURED', message: 'Cashfree server secrets are not configured.' },
+        503
+      );
+    }
+
+    if (!returnOrigin) {
+      return jsonResponse(
+        { error: 'PAYMENT_RETURN_NOT_CONFIGURED', message: 'The payment return origin is not configured.' },
         503
       );
     }
@@ -91,9 +104,9 @@ Deno.serve(async (req: Request) => {
           customer_phone: safePhone
         },
         order_meta: {
-  return_url: `${returnBaseUrl.replace(/\/$/, '')}/student/orders?order_id=${order.id}&cf_order_id=${providerOrderId}`,
-  notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`
-}
+          return_url: buildCashfreeReturnUrl(returnOrigin, order.id, providerOrderId),
+          notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`
+        }
       })
     });
 

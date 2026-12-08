@@ -46,8 +46,7 @@ export async function initiateCheckoutAndPay({
       shop_id: shopId,
       counter_id: counterId,
       items: items.map((i) => ({ food_item_id: i.id, quantity: i.quantity })),
-      special_instructions: specialInstructions,
-      return_base_url: window.location.origin
+      special_instructions: specialInstructions
     }
   });
 

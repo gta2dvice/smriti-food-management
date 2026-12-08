@@ -13,10 +13,10 @@ const SERVICE_KEY = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
 const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY);
 
 test(
-  'Live Module 6: QR issuance on READY_FOR_PICKUP, preview verification, and atomic simultaneous double-scan prevention',
+  'Live Module 6: QR persistence, read-only order inspection, and atomic double-scan prevention',
   {
     skip: !HAS_LIVE_ENV
-      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with 0001-0008 pushed'
+      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY with current migrations, qr-get-token, and qr-verify deployed'
       : false
   },
   async () => {
@@ -69,6 +69,7 @@ test(
       await admin.from('counters').insert({ shop_id: s1.id, name_en: 'C1', name_hi: 'C1' });
 
       const sk1 = await makeUser('sk1', 'SHOPKEEPER', s1.id);
+      const sk2 = await makeUser('sk2', 'SHOPKEEPER', s2.id);
       const st1 = await makeUser('st1', 'STUDENT');
 
       const { data: itemData } = await sk1.client.rpc('upsert_food_item_with_inventory', {
@@ -92,6 +93,11 @@ test(
         p_items: [{ food_item_id: itemData.item.id, quantity: 1 }]
       });
       const orderId = orderRes.data.order.id;
+      const getTicket = () => st1.client.functions.invoke('qr-get-token', { body: { order_id: orderId } });
+
+      const unpaid = await getTicket();
+      assert.equal(unpaid.error?.context?.status, 409);
+      assert.equal((await unpaid.error.context.json()).error, 'QR_INELIGIBLE');
 
       // Mark PAID -> NEW -> ACCEPTED -> PREPARING -> READY_FOR_PICKUP
       const cfOrdId = `cf_${orderId.replace(/-/g, '')}`;
@@ -102,7 +108,7 @@ test(
         status: 'INITIATED',
         idempotency_key: `init_${orderId}`
       });
-      await admin.rpc('process_payment_event', {
+      const paymentEvent = {
         p_provider_order_id: cfOrdId,
         p_provider_payment_id: '7777',
         p_event_key: `${cfOrdId}:SUCCESS`,
@@ -111,11 +117,21 @@ test(
         p_amount_paise: 3000,
         p_currency: 'INR',
         p_raw_payload: {}
-      });
+      };
+      const payment = await admin.rpc('process_payment_event', paymentEvent);
+      assert.ifError(payment.error);
 
-      await sk1.client.rpc('accept_order', { p_order_id: orderId });
-      await sk1.client.rpc('mark_order_preparing', { p_order_id: orderId });
-      await sk1.client.rpc('mark_order_ready', { p_order_id: orderId });
+      const [firstTicket, secondTicket, retriedPayment] = await Promise.all([
+        getTicket(),
+        getTicket(),
+        admin.rpc('process_payment_event', paymentEvent)
+      ]);
+      assert.ifError(firstTicket.error);
+      assert.ifError(secondTicket.error);
+      assert.ifError(retriedPayment.error);
+      const payload = firstTicket.data.qr_payload;
+      assert.ok(payload);
+      assert.equal(secondTicket.data.qr_payload, payload);
 
       // Student & shopkeeper cannot read qr_tokens directly via PostgREST
       const directRead = await st1.client.from('qr_tokens').select('*').eq('order_id', orderId);
@@ -127,6 +143,65 @@ test(
         .eq('order_id', orderId)
         .single();
       assert.equal(qrRow.status, 'ACTIVE');
+      assert.equal(payload.split('.')[1], qrRow.id);
+      assert.equal(payload.split('.')[2], orderId);
+
+      const inspect = (client, shopId, expectedOrderId = orderId, rawQr = payload) =>
+        client.functions.invoke('qr-verify', {
+          body: { mode: 'inspect', raw_qr: rawQr, shop_id: shopId, expected_order_id: expectedOrderId }
+        });
+      async function expectInspection(status) {
+        const { data, error } = await inspect(sk1.client, s1.id);
+        assert.ifError(error);
+        assert.equal(data.outcome, 'INSPECTED');
+        assert.equal(data.order.id, orderId);
+        assert.equal(data.order.status, status);
+        assert.equal(data.order.payment_status, 'PAID');
+        assert.equal(data.order.total_paise, 3000);
+        assert.ok(data.order.customer_token_number);
+        assert.equal(data.items[0].quantity, 1);
+        assert.equal(data.items[0].unit_price_paise, 3000);
+        return data;
+      }
+      const firstInspection = await expectInspection('NEW');
+      assert.deepEqual(await expectInspection('NEW'), firstInspection);
+      const premature = await admin.rpc('verify_pickup_qr', {
+        p_token_hash: qrRow.token_hash, p_shop_id: s1.id
+      });
+      assert.equal(premature.data.code, 'QR_INELIGIBLE');
+      for (const [response, expected] of [
+        [await inspect(sk2.client, s2.id), 'QR_WRONG_SHOP'],
+        [await inspect(sk1.client, s1.id, s2.id), 'QR_ORDER_MISMATCH'],
+        [await inspect(st1.client, s1.id), 'FORBIDDEN']
+      ]) {
+        assert.equal((await response.error.context.json()).code, expected);
+      }
+      const accepted = await sk1.client.rpc('accept_order', { p_order_id: orderId });
+      assert.ifError(accepted.error);
+      await expectInspection('ACCEPTED');
+      const preparing = await sk1.client.rpc('mark_order_preparing', { p_order_id: orderId });
+      assert.ifError(preparing.error);
+      await expectInspection('PREPARING');
+      const ready = await sk1.client.rpc('mark_order_ready', { p_order_id: orderId });
+      assert.ifError(ready.error);
+      await expectInspection('READY_FOR_PICKUP');
+
+      const reopenedTicket = await getTicket();
+      assert.ifError(reopenedTicket.error);
+      assert.equal(reopenedTicket.data.qr_payload, payload);
+
+      // A token can still be ACTIVE in the database after its timestamp expires.
+      const expiredRow = await admin.from('qr_tokens')
+        .update({ expires_at: '2000-01-01T00:00:00Z' }).eq('id', qrRow.id);
+      assert.ifError(expiredRow.error);
+      const expired = await getTicket();
+      assert.equal(expired.error?.context?.status, 409);
+      assert.equal((await expired.error.context.json()).error, 'QR_EXPIRED');
+      const expiredInspection = await inspect(sk1.client, s1.id);
+      assert.equal((await expiredInspection.error.context.json()).code, 'QR_EXPIRED');
+      const restoredRow = await admin.from('qr_tokens')
+        .update({ expires_at: qrRow.expires_at }).eq('id', qrRow.id);
+      assert.ifError(restoredRow.error);
 
       // Wrong shop rejected
       const wrongShop = await admin.rpc('verify_pickup_qr', {

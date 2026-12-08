@@ -6,7 +6,7 @@ import { evaluatePortalAccess, mapAuthError, resolvePostAuthDestination, ROLES }
 import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
 import ConfigurationUnavailable from '../components/common/ConfigurationUnavailable.jsx';
 import BackButton from '../components/common/BackButton.jsx';
-import { clearAuthReturnPath, getSavedAuthReturnPath, resolveAuthReturnPath, saveAuthReturnPath } from '../lib/authNavigation.js';
+import { clearAuthReturnPath, getSavedAuthReturnPath, isStudentPaymentReturnPath, resolveAuthReturnPath, saveAuthReturnPath } from '../lib/authNavigation.js';
 
 export default function LoginPage({ flow = null }) {
   const { t, i18n } = useTranslation(['auth', 'common']);
@@ -32,12 +32,16 @@ export default function LoginPage({ flow = null }) {
   const location = useLocation();
   const requestedPath = location.state?.from ||
     (flow === 'admin' || flow === 'shopkeeper' ? location.pathname : getSavedAuthReturnPath());
+  const isPaymentReturn = flow === 'student' && isStudentPaymentReturnPath(requestedPath);
+  const restoredPath = resolveAuthReturnPath({ profile, staffAssignments, path: requestedPath });
 
   useEffect(() => {
     if (location.state?.from) saveAuthReturnPath(location.state.from);
     else if (flow === 'admin' || flow === 'shopkeeper') saveAuthReturnPath(location.pathname);
-    if (profile && flow !== 'admin' && flow !== 'shopkeeper') clearAuthReturnPath();
-  }, [flow, location.pathname, location.state?.from, profile]);
+    if (profile && flow !== 'admin' && flow !== 'shopkeeper' && (!isPaymentReturn || restoredPath)) {
+      clearAuthReturnPath();
+    }
+  }, [flow, location.pathname, location.state?.from, profile, isPaymentReturn, restoredPath]);
 
   if (!isConfigured) return <ConfigurationUnavailable />;
 
@@ -52,14 +56,16 @@ export default function LoginPage({ flow = null }) {
     : flow === 'shopkeeper'
       ? evaluatePortalAccess({ profile, staffAssignments }, 'shopkeeper')
       : null;
-  const requiresAccountSwitch = Boolean(profile && isPortalFlow && !portalDecision?.allowed);
+  const requiresAccountSwitch = Boolean(profile && (
+    (isPortalFlow && !portalDecision?.allowed) || (isPaymentReturn && !restoredPath)
+  ));
   const switchNotice = flow === 'shopkeeper' && portalDecision?.reason === 'STAFF_NOT_AUTHORIZED'
     ? t('auth:shopkeeperAccessDenied')
     : t('auth:anotherAccountSignedIn');
 
-  if (profile && (!isPortalFlow || portalDecision?.allowed)) {
+  if (profile && !requiresAccountSwitch) {
     const defaultDest = resolvePostAuthDestination({ profile, staffAssignments, intendedRole });
-    const dest = resolveAuthReturnPath({ profile, staffAssignments, path: requestedPath }) || defaultDest;
+    const dest = restoredPath || defaultDest;
     return <Navigate to={dest} replace />;
   }
 
@@ -112,6 +118,16 @@ export default function LoginPage({ flow = null }) {
               : 'auth:portalAccessDenied'));
           return;
         }
+      }
+
+      if (isPaymentReturn) {
+        const paymentPath = resolveAuthReturnPath({
+          profile: result.profile,
+          staffAssignments: result.staffAssignments,
+          path: requestedPath
+        });
+        if (paymentPath) navigate(paymentPath, { replace: true });
+        return;
       }
 
       navigate(
