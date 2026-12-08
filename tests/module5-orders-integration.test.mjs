@@ -6,17 +6,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+import { isSafeSupabaseMutationTarget } from './support/supabaseMutationTarget.mjs';
 
 const URL = process.env.SUPABASE_TEST_URL;
 const ANON_KEY = process.env.SUPABASE_TEST_ANON_KEY;
 const SERVICE_KEY = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
-const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY);
+const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY && isSafeSupabaseMutationTarget({
+  url: URL,
+  environment: process.env.SUPABASE_TEST_ENVIRONMENT,
+  allowMutations: process.env.SUPABASE_TEST_ALLOW_MUTATIONS
+}));
 
 test(
   'Live Module 5: server pricing, concurrent checkout oversell prevention, transitions, duplicate webhook idempotency, delayed payment refund, and daily summary',
   {
     skip: !HAS_LIVE_ENV
-      ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with current migrations including 202612070001 pushed'
+      ? 'Requires isolated local/staging Supabase credentials plus the explicit mutation-test target acknowledgement.'
       : false
   },
   async () => {
@@ -75,6 +80,8 @@ test(
       const sk2 = await makeUser('sk2', 'SHOPKEEPER', s2.id);
       const st1 = await makeUser('st1', 'STUDENT');
       const st2 = await makeUser('st2', 'STUDENT');
+      const st3 = await makeUser('st3', 'STUDENT');
+      const st4 = await makeUser('st4', 'STUDENT');
 
       // Unpaid attempts remain visible to their student, but not to shop staff.
       const { data: unpaidOrder } = await admin
@@ -142,13 +149,45 @@ test(
       });
       const itemId = itemData.item.id;
 
+      const noStockTrackingItem = await sk1.client.rpc('upsert_food_item_with_inventory', {
+        p_shop_id: s1.id,
+        p_category_id: null,
+        p_name_en: 'Concurrent checkout test item',
+        p_name_hi: 'समानांतर चेकआउट परीक्षण वस्तु',
+        p_description_en: '',
+        p_description_hi: '',
+        p_price_paise: 1000,
+        p_image_url: null,
+        p_image_path: null,
+        p_is_available: true,
+        p_is_hidden: false,
+        p_track_inventory: false,
+        p_stock_quantity: 0
+      });
+      assert.ifError(noStockTrackingItem.error);
+      const noStockTrackingItemId = noStockTrackingItem.data.item.id;
+
+      // Parallel checkout requests from one student may create only one active order.
+      const sameStudentCheckouts = await Promise.all([
+        st3.client.rpc('create_order_with_items', {
+          p_shop_id: s1.id,
+          p_items: [{ food_item_id: noStockTrackingItemId, quantity: 1 }]
+        }),
+        st3.client.rpc('create_order_with_items', {
+          p_shop_id: s1.id,
+          p_items: [{ food_item_id: noStockTrackingItemId, quantity: 1 }]
+        })
+      ]);
+      assert.equal(sameStudentCheckouts.filter((result) => !result.error).length, 1);
+      assert.equal(sameStudentCheckouts.filter((result) => result.error).length, 1);
+
       // 1. Concurrent checkout for last 1 Thali: strictly 1 succeeds, 1 fails
       const [c1, c2] = await Promise.all([
-        st1.client.rpc('create_order_with_items', {
+        st2.client.rpc('create_order_with_items', {
           p_shop_id: s1.id,
           p_items: [{ food_item_id: itemId, quantity: 1 }]
         }),
-        st2.client.rpc('create_order_with_items', {
+        st4.client.rpc('create_order_with_items', {
           p_shop_id: s1.id,
           p_items: [{ food_item_id: itemId, quantity: 1 }]
         })

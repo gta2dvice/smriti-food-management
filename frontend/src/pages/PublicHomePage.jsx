@@ -11,15 +11,12 @@ export default function PublicHomePage() {
     <div className="min-h-screen bg-stone-50 text-stone-950">
       <StudentSiteHeader />
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 pt-6 pb-32 sm:px-6 sm:pt-8 lg:pb-8">
-        <section className="max-w-3xl">
-          <p className="text-sm font-semibold text-emerald-800">{t('student:public.eyebrow')}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-stone-950 sm:text-3xl">{t('student:public.heading')}</h1>
-          <p className="mt-2 text-sm leading-6 text-stone-600 sm:text-base">{t('student:public.subtitle')}</p>
-          <p className="mt-2 text-sm leading-6 text-stone-600">{t('student:public.estimateNote')}</p>
-        </section>
+      <main className="mx-auto max-w-7xl space-y-6 px-4 pt-4 pb-32 sm:px-6 sm:pt-6 lg:pb-8">
         <StudentMenuPage publicMode />
       </main>
+      <footer className="mx-auto max-w-7xl px-4 pb-24 text-center text-xs text-stone-500 sm:px-6 lg:pb-6">
+        {t('student:public.copyright')}
+      </footer>
       <StudentFloatingCart />
       <StudentMobileNavigation />
     </div>

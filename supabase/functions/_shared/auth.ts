@@ -37,6 +37,9 @@ export function createServiceClient() {
 export async function requireAuthenticatedUser(req: Request): Promise<VerifiedUserContext> {
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  if (!supabaseUrl || !anonKey) {
+    throw new HttpAuthError(500, 'SERVER_MISCONFIGURED', 'Missing Supabase public API configuration.');
+  }
   const adminClient = createServiceClient();
 
   const authHeader = req.headers.get('Authorization') || '';
@@ -68,7 +71,7 @@ export async function requireAuthenticatedUser(req: Request): Promise<VerifiedUs
     throw new HttpAuthError(403, 'ACCOUNT_INACTIVE', 'Caller account is inactive or missing.');
   }
 
-  const userClient = createClient(supabaseUrl!, anonKey || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+  const userClient = createClient(supabaseUrl, anonKey, {
     global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false }
   });

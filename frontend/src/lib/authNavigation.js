@@ -1,4 +1,5 @@
 import { ROLES, STAFF_ROLES } from './roles.js';
+import { isSafePaymentReturnPath } from './paymentReturn.js';
 
 export const AUTH_RETURN_STORAGE_KEY = 'smriti_auth_return_to';
 

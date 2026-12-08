@@ -7,6 +7,7 @@ import { ROLES } from '../../lib/roles.js';
 import { formatCurrencyPaise, formatNumber } from '../../i18n/formatters.js';
 import {
   paiseToRupeesInput,
+  rupeesToPaise,
   validateCategoryInput,
   validateFoodImageFile,
   validateFoodItemInput
@@ -14,9 +15,20 @@ import {
 import {
   archiveFoodItem,
   archiveShopCategory,
+  closeFoodPoll,
+  createFoodPoll,
+  createSurplusOffer,
+  endSurplusOffer,
+  fetchShopFoodPolls,
+  fetchShopSurplusOffers,
   fetchShopCategories,
   fetchShopMenuItems,
+  fetchShopPrepConfig,
   saveFoodItemWithOptionalImage,
+  setFoodItemPrepTime,
+  setShopPrepCapacity,
+  setShopPrepConcurrency,
+  updateSurplusOffer,
   saveShopCategory,
   subscribeToMenuUpdates,
   toggleItemAvailability,
@@ -83,7 +95,7 @@ export default function ShopkeeperMenuPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="text-xl font-bold text-slate-900">{t('menu:title')}</h2>
         <div className="flex flex-wrap gap-2">
-          {['availability', 'items', 'categories'].map((key) => (
+          {['availability', 'items', 'categories', ...(canEdit ? ['polls', 'offers'] : [])].map((key) => (
             <button
               key={key}
               type="button"
@@ -140,7 +152,7 @@ export default function ShopkeeperMenuPage() {
           onFeedback={setFeedback}
           onReload={loadMenu}
         />
-      ) : (
+      ) : tab === 'categories' ? (
         <CategoriesTab
           shopId={shopId}
           categories={categories}
@@ -150,6 +162,10 @@ export default function ShopkeeperMenuPage() {
           onFeedback={setFeedback}
           onReload={loadMenu}
         />
+      ) : tab === 'polls' ? (
+        <FoodPollsTab shopId={shopId} canEdit={canEdit} lang={i18n.language} t={t} onFeedback={setFeedback} />
+      ) : (
+        <SurplusOffersTab shopId={shopId} items={items} canEdit={canEdit} lang={i18n.language} t={t} onFeedback={setFeedback} />
       )}
     </div>
   );
@@ -330,6 +346,7 @@ const EMPTY_ITEM_FORM = {
   isHidden: false,
   trackInventory: false,
   stockQuantity: '0',
+  estimatedPrepMinutes: '',
   existingImageUrl: null,
   existingImagePath: null,
   removeImage: false
@@ -340,6 +357,50 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
   const [form, setForm] = useState(EMPTY_ITEM_FORM);
   const [imageFile, setImageFile] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [prepCapacity, setPrepCapacity] = useState('');
+  const [prepConcurrency, setPrepConcurrency] = useState('');
+  const [capacitySaving, setCapacitySaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchShopPrepConfig(shopId).then(({ data }) => {
+      if (active) {
+        setPrepCapacity(data?.prep_capacity_work_minutes_per_10m == null ? '' : String(data.prep_capacity_work_minutes_per_10m));
+        setPrepConcurrency(data?.prep_concurrent_orders == null ? '' : String(data.prep_concurrent_orders));
+      }
+    });
+    return () => { active = false; };
+  }, [shopId]);
+
+  async function saveCapacity() {
+    const value = prepCapacity.trim() === '' ? null : Number(prepCapacity);
+    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 600)) {
+      onFeedback({ ok: false, text: t('menu:items.prepCapacityValidation') });
+      return;
+    }
+    setCapacitySaving(true);
+    const { error } = await setShopPrepCapacity(shopId, value);
+    setCapacitySaving(false);
+    if (error) {
+      onFeedback({ ok: false, text: resolveMenuError(error, t) });
+      return;
+    }
+    onFeedback({ ok: true, text: t('menu:items.prepCapacitySaved') });
+  }
+
+  async function saveConcurrency() {
+    const value = prepConcurrency.trim() === '' ? null : Number(prepConcurrency);
+    if (value !== null && (!Number.isInteger(value) || value < 1 || value > 20)) {
+      onFeedback({ ok: false, text: t('menu:items.prepConcurrencyValidation') });
+      return;
+    }
+    setCapacitySaving(true);
+    const { error } = await setShopPrepConcurrency(shopId, value);
+    setCapacitySaving(false);
+    onFeedback(error
+      ? { ok: false, text: resolveMenuError(error, t) }
+      : { ok: true, text: t('menu:items.prepConcurrencySaved') });
+  }
 
   function openNew() {
     setForm({
@@ -358,6 +419,7 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
       nameHi: item.name_hi,
       descriptionEn: item.description_en || '',
       descriptionHi: item.description_hi || '',
+      estimatedPrepMinutes: item.estimated_prep_minutes == null ? '' : String(item.estimated_prep_minutes),
       categoryId: item.category_id || '',
       priceInr: paiseToRupeesInput(item.price_paise),
       isAvailable: item.is_available,
@@ -393,6 +455,12 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
     e.preventDefault();
     onFeedback(null);
 
+    const prepMinutes = form.estimatedPrepMinutes.trim() === '' ? null : Number(form.estimatedPrepMinutes);
+    if (prepMinutes !== null && (!Number.isInteger(prepMinutes) || prepMinutes < 1 || prepMinutes > 120)) {
+      onFeedback({ ok: false, text: t('menu:items.prepTimeValidation') });
+      return;
+    }
+
     const parsed = validateFoodItemInput({
       nameEn: form.nameEn,
       nameHi: form.nameHi,
@@ -412,7 +480,7 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
     }
 
     setSaving(true);
-    const { error } = await saveFoodItemWithOptionalImage({
+    const { data, error } = await saveFoodItemWithOptionalImage({
       shopId,
       itemId: form.id,
       categoryId: parsed.data.categoryId,
@@ -437,8 +505,15 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
       return;
     }
 
+    const savedItemId = data?.item?.id || form.id;
+    const prepResult = savedItemId
+      ? await setFoodItemPrepTime(savedItemId, prepMinutes)
+      : { error: new Error('Saved item identifier was not returned') };
+
     setShowForm(false);
-    onFeedback({ ok: true, text: t('common:saved') });
+    onFeedback(prepResult.error
+      ? { ok: false, text: t('menu:items.prepTimeSaveError') }
+      : { ok: true, text: t('common:saved') });
     await onReload();
   }
 
@@ -455,6 +530,26 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
 
   return (
     <div className="space-y-4">
+      <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+        <h3 className="text-base font-bold text-stone-950">{t('menu:items.prepCapacityTitle')}</h3>
+        <p className="mt-1 max-w-3xl text-sm leading-5 text-stone-600">{t('menu:items.prepCapacityHelp')}</p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="block w-full max-w-xs text-sm font-medium text-stone-800">
+            {t('menu:items.prepCapacityLabel')}
+            <input type="number" min="1" max="600" value={prepCapacity} onChange={(event) => setPrepCapacity(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />
+          </label>
+          {canEdit && <button type="button" disabled={capacitySaving} onClick={saveCapacity} className="min-h-11 rounded-lg bg-emerald-800 px-4 font-semibold text-white hover:bg-emerald-900 disabled:opacity-60">{capacitySaving ? t('common:saving') : t('menu:items.prepCapacitySave')}</button>}
+        </div>
+        <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-stone-100 pt-4">
+          <label className="block w-full max-w-xs text-sm font-medium text-stone-800">
+            {t('menu:items.prepConcurrencyLabel')}
+            <input type="number" min="1" max="20" value={prepConcurrency} onChange={(event) => setPrepConcurrency(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />
+            <span className="mt-1 block text-xs leading-5 text-stone-600">{t('menu:items.prepConcurrencyHelp')}</span>
+          </label>
+          {canEdit && <button type="button" disabled={capacitySaving} onClick={saveConcurrency} className="min-h-11 rounded-lg border border-emerald-800 px-4 font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-60">{capacitySaving ? t('common:saving') : t('menu:items.prepConcurrencySave')}</button>}
+        </div>
+      </section>
+
       {canEdit && !showForm && (
         <button
           type="button"
@@ -551,6 +646,20 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
                 onChange={(e) => setForm({ ...form, priceInr: e.target.value })}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">
+                {t('menu:items.prepTimeLabel')}
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="120"
+                value={form.estimatedPrepMinutes}
+                onChange={(e) => setForm({ ...form, estimatedPrepMinutes: e.target.value })}
+                className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-base"
+              />
+              <p className="mt-1 text-xs leading-5 text-slate-600">{t('menu:items.prepTimeHelp')}</p>
             </div>
           </div>
 
@@ -962,4 +1071,252 @@ function CategoriesTab({ shopId, categories, canEdit, lang, t, onFeedback, onRel
       )}
     </div>
   );
+}
+
+const emptyPollOption = () => ({ nameEn: '', nameHi: '' });
+
+function localDateTimeAfterDays(days) {
+  const date = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
+export function FoodPollsTab({ shopId, canEdit, lang, t, onFeedback }) {
+  const [polls, setPolls] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [questionEn, setQuestionEn] = useState('');
+  const [questionHi, setQuestionHi] = useState('');
+  const [closesAt, setClosesAt] = useState(() => localDateTimeAfterDays(7));
+  const [options, setOptions] = useState([emptyPollOption(), emptyPollOption()]);
+
+  const loadPolls = useCallback(async () => {
+    if (!shopId) { setLoading(false); return; }
+    const result = await fetchShopFoodPolls(shopId);
+    if (result.error) onFeedback({ ok: false, text: t('menu:polls.loadError') });
+    else setPolls(result.data);
+    setLoading(false);
+  }, [onFeedback, shopId, t]);
+
+  useEffect(() => { loadPolls(); }, [loadPolls]);
+
+  async function submitPoll(event) {
+    event.preventDefault();
+    const cleaned = options.map((option) => ({ name_en: option.nameEn.trim(), name_hi: option.nameHi.trim() }));
+    if (cleaned.some((option) => !option.name_en || !option.name_hi) || cleaned.length < 2 || cleaned.length > 6) {
+      onFeedback({ ok: false, text: t('menu:polls.optionsValidation') });
+      return;
+    }
+    const closeAtMs = Date.parse(closesAt);
+    if (!Number.isFinite(closeAtMs) || closeAtMs <= Date.now()) {
+      onFeedback({ ok: false, text: t('menu:polls.closeTimeValidation') });
+      return;
+    }
+    const closesAtIso = new Date(closeAtMs).toISOString();
+    setSaving(true);
+    const { error } = await createFoodPoll({ shopId, questionEn, questionHi, options: cleaned, closesAt: closesAtIso });
+    setSaving(false);
+    if (error) {
+      onFeedback({ ok: false, text: t('menu:polls.saveError') });
+      return;
+    }
+    setQuestionEn('');
+    setQuestionHi('');
+    setOptions([emptyPollOption(), emptyPollOption()]);
+    onFeedback({ ok: true, text: t('menu:polls.saved') });
+    await loadPolls();
+  }
+
+  async function handleClose(pollId) {
+    if (!window.confirm(t('menu:polls.confirmClose'))) return;
+    const { error } = await closeFoodPoll(pollId);
+    if (error) onFeedback({ ok: false, text: t('menu:polls.closeError') });
+    else await loadPolls();
+  }
+
+  return (
+    <div className="space-y-4">
+      {canEdit && <form onSubmit={submitPoll} className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+        <div><h3 className="text-lg font-bold text-stone-950">{t('menu:polls.createTitle')}</h3><p className="mt-1 text-sm leading-5 text-stone-600">{t('menu:polls.createHelp')}</p></div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.questionEn')}<input required maxLength={160} value={questionEn} onChange={(event) => setQuestionEn(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.questionHi')}<input required maxLength={160} value={questionHi} onChange={(event) => setQuestionHi(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+        </div>
+        <div className="space-y-3">
+          {options.map((option, index) => <div key={index} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <label className="text-sm font-medium text-stone-800">{t('menu:polls.optionEn', { number: index + 1 })}<input required maxLength={80} value={option.nameEn} onChange={(event) => setOptions((previous) => previous.map((row, rowIndex) => rowIndex === index ? { ...row, nameEn: event.target.value } : row))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+            <label className="text-sm font-medium text-stone-800">{t('menu:polls.optionHi', { number: index + 1 })}<input required maxLength={80} value={option.nameHi} onChange={(event) => setOptions((previous) => previous.map((row, rowIndex) => rowIndex === index ? { ...row, nameHi: event.target.value } : row))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+            {options.length > 2 && <button type="button" onClick={() => setOptions((previous) => previous.filter((_, rowIndex) => rowIndex !== index))} className="min-h-11 self-end rounded-lg border border-stone-300 px-3 text-sm font-semibold text-stone-700">{t('menu:polls.removeOption')}</button>}
+          </div>)}
+          {options.length < 6 && <button type="button" onClick={() => setOptions((previous) => [...previous, emptyPollOption()])} className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm font-semibold text-stone-800">{t('menu:polls.addOption')}</button>}
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.closesAt')}<input required type="datetime-local" value={closesAt} onChange={(event) => setClosesAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <button type="submit" disabled={saving} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white disabled:opacity-60">{saving ? t('common:saving') : t('menu:polls.publish')}</button>
+        </div>
+      </form>}
+
+      {loading ? <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-600">{t('common:loading')}</div> : polls.length === 0 ? <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-600">{t('menu:polls.empty')}</div> : (
+        <div className="space-y-3">
+          {polls.map((poll) => <article key={poll.id} className="rounded-xl border border-stone-200 bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-stone-950">{getLocalizedText(poll, 'question_en', 'question_hi', lang)}</h3><p className="mt-1 text-sm text-stone-600">{t(poll.is_open ? 'menu:polls.open' : 'menu:polls.closed')} · {t('menu:polls.voteCount', { count: formatNumber(poll.total_votes || 0, lang) })}</p></div>{canEdit && poll.is_open && <button type="button" onClick={() => handleClose(poll.id)} className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm font-semibold text-stone-800">{t('menu:polls.close')}</button>}</div>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2">{(poll.options || []).map((option) => <li key={option.name_en} className="flex justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2 text-sm"><span>{getLocalizedText(option, 'name_en', 'name_hi', lang)}</span><span className="font-bold tabular-nums">{formatNumber(option.votes || 0, lang)}</span></li>)}</ul>
+          </article>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function localDateTimeAfterHours(hours) {
+  const date = new Date(Date.now() + hours * 60 * 60 * 1000);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
+function localDateTimeFromIso(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return localDateTimeAfterHours(4);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
+function SurplusOffersTab({ shopId, items, canEdit, lang, t, onFeedback }) {
+  const [offers, setOffers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState('');
+  const [editingOffer, setEditingOffer] = useState(null);
+  const [form, setForm] = useState({
+    foodItemId: '', quantity: '', discountedPrice: '', collectionDeadline: localDateTimeAfterHours(4),
+    descriptionEn: '', descriptionHi: '', safetyConfirmed: false
+  });
+  const eligibleItems = items.filter((item) => item.track_inventory && item.is_available && !item.is_hidden && !item.is_archived);
+  const selectedItem = items.find((item) => item.id === form.foodItemId) || null;
+  const discounted = rupeesToPaise(form.discountedPrice);
+
+  const loadOffers = useCallback(async () => {
+    if (!shopId) { setLoading(false); return; }
+    const result = await fetchShopSurplusOffers(shopId);
+    if (result.error) onFeedback({ ok: false, text: t('menu:offers.loadError') });
+    else setOffers(result.data);
+    setLoading(false);
+  }, [onFeedback, shopId, t]);
+
+  useEffect(() => { loadOffers(); }, [loadOffers]);
+
+  useEffect(() => {
+    if (!editingOffer && !form.foodItemId && eligibleItems.length > 0) {
+      setForm((previous) => ({ ...previous, foodItemId: eligibleItems[0].id }));
+    }
+  }, [editingOffer, eligibleItems, form.foodItemId]);
+
+  function resetForm() {
+    setEditingOffer(null);
+    setForm({ foodItemId: eligibleItems[0]?.id || '', quantity: '', discountedPrice: '', collectionDeadline: localDateTimeAfterHours(4), descriptionEn: '', descriptionHi: '', safetyConfirmed: false });
+  }
+
+  function startEdit(offer) {
+    setEditingOffer(offer);
+    setForm({
+      foodItemId: offer.food_item_id,
+      quantity: String(offer.remaining_quantity),
+      discountedPrice: paiseToRupeesInput(offer.discounted_price_paise),
+      collectionDeadline: localDateTimeFromIso(offer.collection_deadline),
+      descriptionEn: offer.description_en || '', descriptionHi: offer.description_hi || '', safetyConfirmed: false
+    });
+    onFeedback(null);
+  }
+
+  async function submitOffer(event) {
+    event.preventDefault();
+    const quantity = Number(form.quantity);
+    const deadlineMs = Date.parse(form.collectionDeadline);
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 10000 || !Number.isFinite(deadlineMs) || deadlineMs <= Date.now() || !discounted.ok) {
+      onFeedback({ ok: false, text: t('menu:offers.validation') });
+      return;
+    }
+    const currentPrice = editingOffer?.original_price_paise ?? selectedItem?.price_paise;
+    if (!currentPrice || discounted.paise >= currentPrice) {
+      onFeedback({ ok: false, text: t('menu:offers.discountValidation') });
+      return;
+    }
+    if (!editingOffer && (!form.safetyConfirmed || quantity < 1 || !selectedItem?.is_available)) {
+      onFeedback({ ok: false, text: t('menu:offers.safetyValidation') });
+      return;
+    }
+    setSaving(true);
+    const params = {
+      quantity,
+      discountedPricePaise: discounted.paise,
+      collectionDeadline: new Date(deadlineMs).toISOString(),
+      descriptionEn: form.descriptionEn.trim(),
+      descriptionHi: form.descriptionHi.trim()
+    };
+    const result = editingOffer
+      ? await updateSurplusOffer({ offerId: editingOffer.id, ...params })
+      : await createSurplusOffer({ shopId, itemId: form.foodItemId, safetyConfirmed: form.safetyConfirmed, ...params });
+    setSaving(false);
+    if (result.error) {
+      onFeedback({ ok: false, text: t('menu:offers.saveError') });
+      return;
+    }
+    resetForm();
+    onFeedback({ ok: true, text: t(editingOffer ? 'menu:offers.updated' : 'menu:offers.created') });
+    await loadOffers();
+  }
+
+  async function handleEnd(offer) {
+    if (!window.confirm(t('menu:offers.confirmEnd'))) return;
+    setBusyId(offer.id);
+    const { error } = await endSurplusOffer(offer.id);
+    setBusyId('');
+    if (error) onFeedback({ ok: false, text: t('menu:offers.endError') });
+    else {
+      onFeedback({ ok: true, text: t('menu:offers.ended') });
+      await loadOffers();
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {canEdit && <form onSubmit={submitOffer} className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+        <div><h3 className="text-lg font-bold text-stone-950">{t(editingOffer ? 'menu:offers.editTitle' : 'menu:offers.createTitle')}</h3><p className="mt-1 text-sm leading-5 text-stone-600">{t('menu:offers.description')}</p></div>
+        {!editingOffer ? <label className="block max-w-xl text-sm font-semibold text-stone-800">{t('menu:offers.foodItem')}
+          <select required value={form.foodItemId} onChange={(event) => setForm({ ...form, foodItemId: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 text-base">
+            {eligibleItems.map((item) => <option key={item.id} value={item.id}>{getLocalizedText(item, 'name_en', 'name_hi', lang)} · {formatCurrencyPaise(item.price_paise, lang)}</option>)}
+          </select>
+        </label> : <p className="text-sm font-semibold text-stone-800">{getLocalizedText(editingOffer, 'name_en', 'name_hi', lang)}</p>}
+        {eligibleItems.length === 0 && !editingOffer && <p className="text-sm text-amber-900">{t('menu:offers.needsTrackedStock')}</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm font-semibold text-stone-800">{t('menu:offers.quantity')}<input required type="number" min={editingOffer ? 0 : 1} max="10000" value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:offers.discountedPrice')}<input required type="number" min="0.01" step="0.01" value={form.discountedPrice} onChange={(event) => setForm({ ...form, discountedPrice: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />{currentPriceForOffer(selectedItem, editingOffer) != null && <span className="mt-1 block text-xs text-stone-600">{t('menu:offers.originalPrice', { price: formatCurrencyPaise(currentPriceForOffer(selectedItem, editingOffer), lang) })}</span>}</label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:offers.deadline')}<input required type="datetime-local" value={form.collectionDeadline} onChange={(event) => setForm({ ...form, collectionDeadline: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:offers.descriptionEn')}<input maxLength={240} value={form.descriptionEn} onChange={(event) => setForm({ ...form, descriptionEn: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800 sm:col-span-2">{t('menu:offers.descriptionHi')}<input maxLength={240} value={form.descriptionHi} onChange={(event) => setForm({ ...form, descriptionHi: event.target.value })} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+        </div>
+        {!editingOffer && <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-5 text-amber-950"><input type="checkbox" checked={form.safetyConfirmed} onChange={(event) => setForm({ ...form, safetyConfirmed: event.target.checked })} className="mt-0.5 h-5 w-5 shrink-0" />{t('menu:offers.safetyConfirm')}</label>}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={saving || (!editingOffer && eligibleItems.length === 0)} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white disabled:opacity-60">{saving ? t('common:saving') : t(editingOffer ? 'menu:offers.saveChanges' : 'menu:offers.publish')}</button>
+          {editingOffer && <button type="button" onClick={resetForm} className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm font-semibold text-stone-800">{t('menu:offers.cancelEdit')}</button>}
+        </div>
+      </form>}
+
+      {loading ? <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-600">{t('common:loading')}</div> : offers.length === 0 ? <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-600">{t('menu:offers.empty')}</div> : (
+        <div className="space-y-3">
+          {offers.map((offer) => <article key={offer.id} className="rounded-xl border border-stone-200 bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold text-stone-950">{getLocalizedText(offer, 'name_en', 'name_hi', lang)}</h3><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${offer.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-900' : 'bg-stone-100 text-stone-700'}`}>{t(`menu:offers.status.${offer.status}`)}</span></div><p className="mt-1 text-sm text-stone-700">{formatCurrencyPaise(offer.discounted_price_paise, lang)} <span className="ml-1 text-stone-500 line-through">{formatCurrencyPaise(offer.original_price_paise, lang)}</span></p></div>
+              {offer.status === 'ACTIVE' && canEdit && <div className="flex flex-wrap gap-2"><button type="button" onClick={() => startEdit(offer)} className="min-h-11 rounded-lg border border-stone-300 px-3 text-sm font-semibold text-stone-800">{t('menu:offers.edit')}</button><button type="button" disabled={busyId === offer.id} onClick={() => handleEnd(offer)} className="min-h-11 rounded-lg border border-red-300 px-3 text-sm font-semibold text-red-800 disabled:opacity-60">{t('menu:offers.end')}</button></div>}
+            </div>
+            <p className="mt-3 text-sm leading-5 text-stone-600">{t('menu:offers.monitor', { remaining: formatNumber(offer.remaining_quantity, lang), reserved: formatNumber(offer.checkout_reserved_quantity, lang), sold: formatNumber(offer.sold_quantity, lang) })}</p>
+            <p className="mt-1 text-xs text-stone-600">{t('menu:offers.deadlineAt', { time: new Date(offer.collection_deadline).toLocaleString(lang === 'hi' ? 'hi-IN' : 'en-IN') })}</p>
+          </article>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function currentPriceForOffer(item, offer) {
+  return offer?.original_price_paise ?? item?.price_paise ?? null;
 }

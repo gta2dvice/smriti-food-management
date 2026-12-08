@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext.jsx';
-import { evaluatePortalAccess, mapAuthError, resolvePostAuthDestination, ROLES } from '../lib/roles.js';
+import { evaluatePortalAccess, getAuthErrorKind, mapAuthError, resolvePostAuthDestination } from '../lib/roles.js';
+import { isValidEmailAddress } from '../lib/accountManagement.js';
 import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
 import ConfigurationUnavailable from '../components/common/ConfigurationUnavailable.jsx';
 import BackButton from '../components/common/BackButton.jsx';
@@ -27,7 +28,10 @@ export default function LoginPage({ flow = null }) {
   const [switchingAccount, setSwitchingAccount] = useState(false);
   const [requestingReset, setRequestingReset] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [resetNotice, setResetNotice] = useState('');
+  const submitInFlight = useRef(false);
   const navigate = useNavigate();
   const location = useLocation();
   const requestedPath = location.state?.from ||
@@ -83,16 +87,42 @@ export default function LoginPage({ flow = null }) {
     }
   }
 
+  function clearFormErrors() {
+    setErrorMsg('');
+    setEmailError('');
+    setPasswordError('');
+  }
+
+  function showAuthError(error) {
+    const kind = getAuthErrorKind(error);
+    const message = mapAuthError(error, i18n.language);
+    if (kind === 'invalid_email') setEmailError(message);
+    else if (kind === 'missing_password') setPasswordError(message);
+    else setErrorMsg(message);
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
-    setErrorMsg('');
+    if (submitInFlight.current) return;
+    clearFormErrors();
     setResetNotice('');
+
+    if (!isValidEmailAddress(email)) {
+      setEmailError(mapAuthError({ code: 'email_address_invalid' }, i18n.language));
+      return;
+    }
+    if (!password) {
+      setPasswordError(mapAuthError({ code: 'missing_password' }, i18n.language));
+      return;
+    }
+
+    submitInFlight.current = true;
     setSubmitting(true);
     try {
       const result = await signIn(email, password);
       if (result.error) {
         if (result.data?.session && !result.stale) await signOut(result.data.session);
-        setErrorMsg(mapAuthError(result.error, i18n.language));
+        showAuthError(result.error);
         return;
       }
 
@@ -131,37 +161,36 @@ export default function LoginPage({ flow = null }) {
       }
 
       navigate(
-        location.state?.from ||
-          (flow === 'admin' || intendedRole === 'admin'
-            ? (requestedPath?.startsWith('/admin') ? requestedPath : '/admin')
-            : flow === 'shopkeeper' || intendedRole === 'shopkeeper'
-              ? '/shopkeeper'
-              : '/'),
+        safeReturnPath || (flow === 'admin' || intendedRole === 'admin'
+          ? '/admin'
+          : flow === 'shopkeeper' || intendedRole === 'shopkeeper'
+            ? '/shopkeeper'
+            : '/'),
         { replace: true }
       );
-    } catch {
-      setErrorMsg(mapAuthError({ message: 'network error' }, i18n.language));
+    } catch (error) {
+      showAuthError(error);
     } finally {
-      setPassword('');
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   }
 
   async function handlePasswordReset() {
-    setErrorMsg('');
+    clearFormErrors();
     setResetNotice('');
-    if (!email.trim()) {
-      setErrorMsg(t('auth:resetEmailRequired'));
+    if (!isValidEmailAddress(email)) {
+      setEmailError(mapAuthError({ code: 'email_address_invalid' }, i18n.language));
       return;
     }
 
     setRequestingReset(true);
     try {
       const { error } = await requestPasswordReset(email);
-      if (error) setErrorMsg(mapAuthError(error, i18n.language));
+      if (error) showAuthError(error);
       else setResetNotice(t('auth:resetSent'));
-    } catch {
-      setErrorMsg(mapAuthError({ message: 'network error' }, i18n.language));
+    } catch (error) {
+      showAuthError(error);
     } finally {
       setRequestingReset(false);
     }
@@ -229,7 +258,7 @@ export default function LoginPage({ flow = null }) {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
           <div>
             <label htmlFor="login-email" className="block text-sm font-medium text-slate-700">
               {t('auth:emailLabel')}
@@ -241,9 +270,17 @@ export default function LoginPage({ flow = null }) {
               autoComplete="email"
               value={email}
               disabled={requiresAccountSwitch || submitting}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none disabled:bg-slate-100"
+              aria-invalid={Boolean(emailError)}
+              aria-describedby={emailError ? 'login-email-error' : undefined}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setEmailError('');
+                setErrorMsg('');
+                setResetNotice('');
+              }}
+              className={`mt-1 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none disabled:bg-slate-100 ${emailError ? 'border-red-500' : 'border-slate-300'}`}
             />
+            {emailError && <p id="login-email-error" className="mt-1 text-sm font-medium text-red-700">{emailError}</p>}
           </div>
 
           <div>
@@ -258,8 +295,15 @@ export default function LoginPage({ flow = null }) {
                 autoComplete="current-password"
                 value={password}
                 disabled={requiresAccountSwitch || submitting}
-                onChange={(e) => setPassword(e.target.value)}
-                className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none disabled:bg-slate-100"
+                aria-invalid={Boolean(passwordError)}
+                aria-describedby={passwordError ? 'login-password-error' : undefined}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setPasswordError('');
+                  setErrorMsg('');
+                  setResetNotice('');
+                }}
+                className={`min-h-11 min-w-0 flex-1 rounded-lg border px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none disabled:bg-slate-100 ${passwordError ? 'border-red-500' : 'border-slate-300'}`}
               />
               <button
                 type="button"
@@ -271,6 +315,7 @@ export default function LoginPage({ flow = null }) {
                 {passwordVisible ? t('auth:hidePassword') : t('auth:showPassword')}
               </button>
             </div>
+            {passwordError && <p id="login-password-error" className="mt-1 text-sm font-medium text-red-700">{passwordError}</p>}
           </div>
 
           <button

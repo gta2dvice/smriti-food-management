@@ -8,12 +8,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '../frontend/node_modules/@supabase/supabase-js/dist/index.mjs';
+import { isSafeSupabaseMutationTarget } from './support/supabaseMutationTarget.mjs';
 
 const URL = process.env.SUPABASE_TEST_URL;
 const ANON_KEY = process.env.SUPABASE_TEST_ANON_KEY;
 const SERVICE_KEY = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
 
-const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY);
+const HAS_LIVE_ENV = Boolean(URL && ANON_KEY && SERVICE_KEY && isSafeSupabaseMutationTarget({
+  url: URL,
+  environment: process.env.SUPABASE_TEST_ENVIRONMENT,
+  allowMutations: process.env.SUPABASE_TEST_ALLOW_MUTATIONS
+}));
 
 function makeAnonClient() {
   return createClient(URL, ANON_KEY, {
@@ -23,7 +28,7 @@ function makeAnonClient() {
 
 test(
   'Live RLS verification: unauthenticated, student, paid/unpaid orders, shopkeeper shop scope, kitchen_staff, super_admin, self-promotion, and sign-out',
-  { skip: !HAS_LIVE_ENV ? 'Requires SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY against a live DB with current migrations including 202612070001 pushed' : false },
+  { skip: !HAS_LIVE_ENV ? 'Requires isolated local/staging Supabase credentials plus the explicit mutation-test target acknowledgement.' : false },
   async () => {
     const admin = createClient(URL, SERVICE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false }

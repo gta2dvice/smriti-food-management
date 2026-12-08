@@ -3,6 +3,8 @@ import { HttpAuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
 import {
   buildCashfreeReturnUrl,
   CASHFREE_API_VERSION,
+  buildCashfreeReturnUrl,
+  cashfreeAmountToPaise,
   getCashfreeBaseUrl,
   paiseToCashfreeAmount,
   resolveCashfreeReturnOrigin
@@ -17,12 +19,11 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { adminClient, userClient, callerId } = await requireAuthenticatedUser(req);
-    const body = await req.json().catch(() => null);
-
-    if (!body || !body.shop_id || !Array.isArray(body.items) || body.items.length === 0) {
-      return jsonResponse({ error: 'INVALID_REQUEST', message: 'shop_id and non-empty items are required.' }, 400);
+    const { adminClient, userClient, callerId, role } = await requireAuthenticatedUser(req);
+    if (role !== 'STUDENT') {
+      return jsonResponse({ error: 'FORBIDDEN', message: 'Only students can start food-order payments.' }, 403);
     }
+    const body = await req.json().catch(() => null);
 
     const cfClientId = Deno.env.get('CASHFREE_APP_ID');
     const cfClientSecret = Deno.env.get('CASHFREE_SECRET_KEY');
@@ -48,16 +49,40 @@ Deno.serve(async (req: Request) => {
     }
 
     // 1. Create order + reserve inventory transactionally using authoritative DB prices
-    const { data: orderResult, error: orderErr } = await userClient.rpc('create_order_with_items', {
+    const hasSurplusOffer = Array.isArray(body.items) && body.items.some((item: Record<string, unknown>) => Boolean(item?.surplus_offer_id));
+    const createOrderRpc = hasSurplusOffer ? 'create_order_with_surplus_items' : 'create_order_with_items';
+    const { data: orderResult, error: orderErr } = await userClient.rpc(createOrderRpc, {
       p_shop_id: body.shop_id,
       p_counter_id: body.counter_id || null,
       p_items: body.items,
       p_special_instructions: body.special_instructions || null
     });
 
+    if (orderErr?.code === '23505') {
+      // The database unique index is the concurrency authority. If another
+      // request from this student won the race, return that pending order.
+      const { data: concurrentOrder } = await adminClient
+        .from('orders')
+        .select('id, order_number')
+        .eq('student_id', callerId)
+        .eq('status', 'PENDING_PAYMENT')
+        .in('payment_status', ['UNPAID', 'INITIATED', 'PENDING', 'FAILED'])
+        .order('placed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (concurrentOrder) {
+        return jsonResponse({
+          existing_order: true,
+          message: 'An order is already awaiting payment confirmation.',
+          order_id: concurrentOrder.id,
+          order_number: concurrentOrder.order_number
+        }, 200);
+      }
+    }
+
     if (orderErr || !orderResult?.order) {
       const internalMessage = orderErr?.message || '';
-      const unavailable = internalMessage.includes('INSUFFICIENT_STOCK') || internalMessage.includes('ITEM_UNAVAILABLE');
+      const unavailable = internalMessage.includes('INSUFFICIENT_STOCK') || internalMessage.includes('ITEM_UNAVAILABLE') || internalMessage.includes('SURPLUS_UNAVAILABLE');
       return jsonResponse(
         {
           error: unavailable ? 'ITEMS_UNAVAILABLE' : 'ORDER_CREATION_FAILED',
@@ -141,6 +166,12 @@ Deno.serve(async (req: Request) => {
     });
 
     if (payInsertErr) {
+      // No payment session is returned to the student, so release the order's
+      // temporary stock hold instead of leaving an unreachable checkout behind.
+      await userClient.rpc('cancel_order_by_student', {
+        p_order_id: order.id,
+        p_reason: 'Payment record initialization failed'
+      });
       return jsonResponse({ error: 'PAYMENT_RECORD_FAILED', message: 'Unable to start payment. Please try again.' }, 500);
     }
 

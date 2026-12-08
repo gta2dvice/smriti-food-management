@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext.jsx';
-import { mapAuthError, ROLES } from '../lib/roles.js';
+import { getAuthErrorKind, mapAuthError, ROLES } from '../lib/roles.js';
+import { isValidEmailAddress } from '../lib/accountManagement.js';
 import { clearAuthReturnPath, getSavedAuthReturnPath, resolveAuthReturnPath } from '../lib/authNavigation.js';
 import DisplayPreferences from '../components/common/DisplayPreferences.jsx';
 import ConfigurationUnavailable from '../components/common/ConfigurationUnavailable.jsx';
@@ -17,9 +18,14 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [nameError, setNameError] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const submitInFlight = useRef(false);
 
   useEffect(() => {
     if (profile) clearAuthReturnPath();
@@ -37,14 +43,32 @@ export default function RegisterPage() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (submitInFlight.current) return;
     setErrorMsg('');
     setSuccessMsg('');
+    setNameError('');
+    setEmailError('');
+    setPasswordError('');
 
-    if (password.length < 8) {
-      setErrorMsg(mapAuthError({ message: 'weak password' }, i18n.language));
+    if (fullName.trim().length < 2) {
+      setNameError(t('auth:fullNameRequired'));
+      return;
+    }
+    if (!isValidEmailAddress(email)) {
+      setEmailError(mapAuthError({ code: 'email_address_invalid' }, i18n.language));
+      return;
+    }
+    if (!password) {
+      setPasswordError(mapAuthError({ code: 'missing_password' }, i18n.language));
       return;
     }
 
+    if (password.length < 8) {
+      setPasswordError(mapAuthError({ message: 'weak password' }, i18n.language));
+      return;
+    }
+
+    submitInFlight.current = true;
     setSubmitting(true);
     let data;
     let error;
@@ -56,19 +80,34 @@ export default function RegisterPage() {
         password,
         language: i18n.language
       }));
-    } finally {
-      setPassword('');
+    } catch (requestError) {
+      const kind = getAuthErrorKind(requestError);
+      const message = mapAuthError(requestError, i18n.language);
+      if (kind === 'invalid_email') setEmailError(message);
+      else if (kind === 'missing_password' || kind === 'weak_password') setPasswordError(message);
+      else setErrorMsg(message);
+      submitInFlight.current = false;
       setSubmitting(false);
-    }
-
-    if (error) {
-      setErrorMsg(mapAuthError(error, i18n.language));
       return;
     }
 
+    if (error) {
+      const kind = getAuthErrorKind(error);
+      const message = mapAuthError(error, i18n.language);
+      if (kind === 'invalid_email') setEmailError(message);
+      else if (kind === 'missing_password' || kind === 'weak_password') setPasswordError(message);
+      else setErrorMsg(message);
+      submitInFlight.current = false;
+      setSubmitting(false);
+      return;
+    }
+
+    setPassword('');
     setSuccessMsg(
       t(data?.session ? 'auth:registerSignedIn' : 'auth:registerSuccess')
     );
+    submitInFlight.current = false;
+    setSubmitting(false);
   }
 
   return (
@@ -95,7 +134,7 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
           <div>
             <label htmlFor="reg-name" className="block text-sm font-medium text-slate-700">
               {t('auth:fullNameLabel')}
@@ -106,9 +145,17 @@ export default function RegisterPage() {
               required
               minLength={2}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+              aria-invalid={Boolean(nameError)}
+              aria-describedby={nameError ? 'reg-name-error' : undefined}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setNameError('');
+                setErrorMsg('');
+                setSuccessMsg('');
+              }}
+              className={`mt-1 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none ${nameError ? 'border-red-500' : 'border-slate-300'}`}
             />
+            {nameError && <p id="reg-name-error" className="mt-1 text-sm font-medium text-red-700">{nameError}</p>}
           </div>
 
           <div>
@@ -121,9 +168,17 @@ export default function RegisterPage() {
               required
               autoComplete="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+              aria-invalid={Boolean(emailError)}
+              aria-describedby={emailError ? 'reg-email-error' : undefined}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setEmailError('');
+                setErrorMsg('');
+                setSuccessMsg('');
+              }}
+              className={`mt-1 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none ${emailError ? 'border-red-500' : 'border-slate-300'}`}
             />
+            {emailError && <p id="reg-email-error" className="mt-1 text-sm font-medium text-red-700">{emailError}</p>}
           </div>
 
           <div>
@@ -135,7 +190,7 @@ export default function RegisterPage() {
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+              className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
             />
           </div>
 
@@ -143,16 +198,35 @@ export default function RegisterPage() {
             <label htmlFor="reg-password" className="block text-sm font-medium text-slate-700">
               {t('auth:passwordMinLabel')}
             </label>
-            <input
-              id="reg-password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
-            />
+            <div className="mt-1 flex gap-2">
+              <input
+                id="reg-password"
+                type={passwordVisible ? 'text' : 'password'}
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={password}
+                aria-invalid={Boolean(passwordError)}
+                aria-describedby={passwordError ? 'reg-password-error' : undefined}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setPasswordError('');
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                }}
+                className={`min-h-11 min-w-0 flex-1 rounded-lg border px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none ${passwordError ? 'border-red-500' : 'border-slate-300'}`}
+              />
+              <button
+                type="button"
+                aria-pressed={passwordVisible}
+                onClick={() => setPasswordVisible((visible) => !visible)}
+                disabled={submitting}
+                className="min-h-11 shrink-0 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {passwordVisible ? t('auth:hidePassword') : t('auth:showPassword')}
+              </button>
+            </div>
+            {passwordError && <p id="reg-password-error" className="mt-1 text-sm font-medium text-red-700">{passwordError}</p>}
           </div>
 
           <button

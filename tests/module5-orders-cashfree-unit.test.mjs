@@ -6,10 +6,12 @@ import path from 'node:path';
 import {
   buildCashfreeReturnUrl,
   CASHFREE_API_VERSION,
+  buildCashfreeReturnUrl,
   parseCashfreeWebhookPayload,
   resolveCashfreeReturnOrigin,
   verifyCashfreeWebhookSignature
 } from '../supabase/functions/_shared/cashfree.mjs';
+import { readRequestTextLimited } from '../supabase/functions/_shared/http.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -89,6 +91,53 @@ test('Cashfree webhook signature verification accepts valid HMAC-SHA256 and bloc
   assert.equal(replayRes.reason, 'TIMESTAMP_OUT_OF_WINDOW');
 });
 
+test('Cashfree webhook request body reader enforces its byte limit for declared and streamed bodies', async () => {
+  const declaredTooLarge = await readRequestTextLimited(
+    new Request('https://smriti.test/webhook', {
+      method: 'POST',
+      headers: { 'content-length': '9' },
+      body: '123456789'
+    }),
+    8
+  );
+  assert.deepEqual(declaredTooLarge, { ok: false, reason: 'BODY_TOO_LARGE' });
+
+  const streamedTooLarge = await readRequestTextLimited(
+    new Request('https://smriti.test/webhook', {
+      method: 'POST',
+      duplex: 'half',
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('1234'));
+          controller.enqueue(new TextEncoder().encode('5678'));
+          controller.close();
+        }
+      })
+    }),
+    7
+  );
+  assert.deepEqual(streamedTooLarge, { ok: false, reason: 'BODY_TOO_LARGE' });
+
+  const accepted = await readRequestTextLimited(
+    new Request('https://smriti.test/webhook', { method: 'POST', body: 'paid ✓' }),
+    16
+  );
+  assert.deepEqual(accepted, { ok: true, text: 'paid ✓' });
+});
+
+test('invalid Cashfree webhook signatures are rejected before service-role database access', () => {
+  const webhook = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/cashfree-webhook/index.ts'),
+    'utf8'
+  );
+  const signatureFailure = webhook.indexOf("if (!sigCheck.ok)");
+  const serviceClient = webhook.indexOf('const adminClient = createServiceClient()');
+  assert.ok(signatureFailure >= 0);
+  assert.ok(serviceClient > signatureFailure);
+  assert.doesNotMatch(webhook.slice(signatureFailure, serviceClient), /from\(['"]audit_logs['"]\)/);
+  assert.match(webhook, /MAX_WEBHOOK_BODY_BYTES = 1024 \* 1024/);
+});
+
 test('Cashfree 2025-01-01 webhook payload parser handles payment success, failure, and refund events', () => {
   assert.equal(CASHFREE_API_VERSION, '2025-01-01');
 
@@ -123,6 +172,46 @@ test('Cashfree 2025-01-01 webhook payload parser handles payment success, failur
   assert.equal(refund.ok, true);
   assert.equal(refund.kind, 'REFUND');
   assert.equal(refund.refundStatus, 'SUCCESS');
+});
+
+test('Cashfree callback uses a trusted site origin and distinct provider/Smriti order references', () => {
+  const smritiOrderId = '550e8400-e29b-41d4-a716-446655440000';
+  assert.equal(resolveCashfreeReturnOrigin({
+    configuredUrl: 'https://smriti.example',
+    requestUrl: 'https://attacker.example',
+    cashfreeMode: 'production'
+  }), 'https://smriti.example');
+  assert.equal(resolveCashfreeReturnOrigin({ requestUrl: 'https://attacker.example' }), null);
+  assert.equal(resolveCashfreeReturnOrigin({ requestUrl: 'http://localhost:5173', cashfreeMode: 'sandbox' }), 'http://localhost:5173');
+  assert.equal(resolveCashfreeReturnOrigin({ requestUrl: 'http://localhost:5173', cashfreeMode: 'production' }), null);
+
+  const returnUrl = buildCashfreeReturnUrl('https://smriti.example', smritiOrderId);
+  assert.match(returnUrl, /^https:\/\/smriti\.example\/student\/orders\?/);
+  const parsedUrl = new URL(returnUrl);
+  assert.equal(parsedUrl.searchParams.get('smriti_order_id'), smritiOrderId);
+  assert.equal(parsedUrl.searchParams.get('order_id'), '{order_id}');
+  assert.throws(() => buildCashfreeReturnUrl('https://smriti.example', 'not-an-order-id'));
+});
+
+test('payment failure recovery keeps the reservation retryable and service-role only', () => {
+  const migration = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612080001_cashfree_payment_return_recovery.sql'),
+    'utf8'
+  );
+  const initiate = fs.readFileSync(path.join(ROOT, 'supabase/functions/cashfree-initiate/index.ts'), 'utf8');
+  const verify = fs.readFileSync(path.join(ROOT, 'supabase/functions/cashfree-verify/index.ts'), 'utf8');
+
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.record_cashfree_payment_failure/);
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.record_cashfree_payment_pending/);
+  assert.match(migration, /Leave the order in PENDING_PAYMENT and its reservations HELD/);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.record_cashfree_payment_failure[\s\S]*FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.begin_cashfree_payment_retry[\s\S]*TO service_role/);
+  assert.match(migration, /v_order\.payment_status <> 'FAILED'::public\.payment_status[\s\S]*v_payment\.status <> 'FAILED'::public\.payment_status/);
+  assert.match(initiate, /hasUnresolvedPayment/);
+  assert.match(initiate, /hasSuccessfulPayment/);
+  assert.match(verify, /payment_status === 'PENDING'/);
+  assert.match(verify, /record_cashfree_payment_pending/);
+  assert.match(verify, /retry_available: retryAvailable/);
 });
 
 test('0006 & 0007 migrations enforce DB price calculation, atomic inventory reservation, state machine, delayed payment refunds, and no QR logic', () => {

@@ -14,7 +14,11 @@
     "accountEyebrow": "आपका खाता",
     "accountTitle": "खाते की जानकारी",
     "accountDescription": "अपनी प्रोफ़ाइल और खाता सेटिंग देखें।",
-    "accountAction": "खाता देखें"
+    "accountAction": "खाता देखें",
+    "pollsEyebrow": "विद्यार्थियों की पसंद",
+    "pollsTitle": "खाने के सर्वे",
+    "pollsDescription": "भविष्य के संभावित व्यंजनों पर विद्यार्थियों की राय लें। परिणाम समूह की पसंद दिखाते हैं, मेनू बदलने का वादा नहीं।",
+    "pollsAction": "खाने के सर्वे प्रबंधित करें"
   },
   "staff": {
     "navigationLabel": "एडमिन नेविगेशन",

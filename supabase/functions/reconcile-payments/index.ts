@@ -64,27 +64,39 @@ Deno.serve(async (req: Request) => {
         if (!res.ok || !Array.isArray(list) || list.length === 0) continue;
 
         const successTxn = list.find((p) => p.payment_status === 'SUCCESS');
-        const txn = successTxn || list[0];
+        const pendingTxn = list.find((p) => p.payment_status === 'PENDING');
+        const txn = successTxn || pendingTxn || list[0];
         const status = String(txn.payment_status || '').toUpperCase();
-        const outcome =
-          status === 'SUCCESS'
-            ? 'SUCCESS'
-            : status === 'FAILED' || status === 'USER_DROPPED'
+        const allTerminalFailures = list.every((entry) => ['FAILED', 'USER_DROPPED'].includes(String(entry.payment_status || '').toUpperCase()));
+        const outcome = successTxn
+          ? 'SUCCESS'
+          : pendingTxn
+            ? 'PENDING'
+            : allTerminalFailures
               ? 'FAILED'
-              : 'PENDING';
+              : 'UNKNOWN';
 
-        if (outcome !== 'PENDING') {
+        if (outcome !== 'UNKNOWN') {
           const cfPayId = txn.cf_payment_id ? String(txn.cf_payment_id) : '';
-          await adminClient.rpc('process_payment_event', {
+          const eventInput = {
             p_provider_order_id: pay.provider_order_id,
             p_provider_payment_id: cfPayId,
             p_event_key: `reconcile:${pay.provider_order_id}:${status}:${cfPayId}`,
             p_event_type: `RECONCILE_${status}`,
-            p_payment_outcome: outcome,
-            p_amount_paise: cashfreeAmountToPaise(txn.payment_amount ?? pay.amount_paise / 100),
-            p_currency: String(txn.payment_currency || 'INR'),
             p_raw_payload: txn
-          });
+          };
+          if (outcome === 'FAILED') {
+            await adminClient.rpc('record_cashfree_payment_failure', eventInput);
+          } else if (outcome === 'PENDING') {
+            await adminClient.rpc('record_cashfree_payment_pending', eventInput);
+          } else {
+            await adminClient.rpc('process_payment_event', {
+              ...eventInput,
+              p_payment_outcome: outcome,
+              p_amount_paise: cashfreeAmountToPaise(txn.payment_amount ?? pay.amount_paise / 100),
+              p_currency: String(txn.payment_currency || 'INR')
+            });
+          }
           reconciledPayments += 1;
         }
       }

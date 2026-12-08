@@ -1,5 +1,6 @@
 import { load } from '@cashfreepayments/cashfree-js';
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
+import { savePaymentCartSnapshot, savePendingPaymentOrderId } from '../lib/paymentReturn.js';
 
 let cashfreeInstance = null;
 
@@ -28,6 +29,16 @@ async function getCashfreeSdk() {
   return cashfreeInstance;
 }
 
+async function openCashfreeCheckout(paymentSessionId) {
+  const cashfree = await getCashfreeSdk();
+  const sdkResult = await cashfree.checkout({
+    paymentSessionId,
+    redirectTarget: '_self'
+  });
+  if (sdkResult?.error) return { error: new Error(sdkResult.error.message || 'Checkout failed.') };
+  return { error: null };
+}
+
 /**
  * Initiates checkout securely:
  * 1. Calls cashfree-initiate Edge Function (DB computes prices & reserves stock).
@@ -37,7 +48,8 @@ export async function initiateCheckoutAndPay({
   shopId,
   counterId = null,
   items,
-  specialInstructions = ''
+  specialInstructions = '',
+  studentId = ''
 }) {
   if (!supabase) return { error: new Error('Supabase not configured') };
 
@@ -50,22 +62,42 @@ export async function initiateCheckoutAndPay({
     }
   });
 
+  if (!error && data?.existing_order && data?.order_id) {
+    savePendingPaymentOrderId(data.order_id);
+    return { error: null, data };
+  }
+
   if (error || data?.error || !data?.payment_session_id) {
+    if (data?.order_id) savePendingPaymentOrderId(data.order_id);
     return {
-      error: new Error(data?.message || error?.message || 'Unable to initiate payment.')
+      error: new Error(data?.message || error?.message || 'Unable to initiate payment.'),
+      data
     };
   }
 
-  const cashfree = await getCashfreeSdk();
-  const sdkResult = await cashfree.checkout({
-    paymentSessionId: data.payment_session_id,
-    redirectTarget: '_self'
+  savePendingPaymentOrderId(data.order_id);
+  savePaymentCartSnapshot(data.order_id, items, studentId);
+  const checkout = await openCashfreeCheckout(data.payment_session_id);
+  if (checkout.error) return { error: checkout.error, data };
+
+  return { data };
+}
+
+/** Reopens Cashfree for a server-verified failed attempt on the existing order. */
+export async function retryCheckoutPayment(orderId) {
+  if (!supabase) return { error: new Error('Supabase not configured') };
+  const { data, error } = await supabase.functions.invoke('cashfree-initiate', {
+    body: { order_id: orderId }
   });
-
-  if (sdkResult?.error) {
-    return { error: new Error(sdkResult.error.message || 'Checkout failed.') };
+  if (error || data?.error || !data?.payment_session_id || data?.order_id !== orderId) {
+    return {
+      error: new Error(data?.message || error?.message || 'Unable to retry this payment.'),
+      data
+    };
   }
-
+  savePendingPaymentOrderId(data.order_id);
+  const checkout = await openCashfreeCheckout(data.payment_session_id);
+  if (checkout.error) return { error: checkout.error, data };
   return { data };
 }
 

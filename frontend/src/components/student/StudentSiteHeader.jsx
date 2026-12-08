@@ -59,7 +59,7 @@ export default function StudentSiteHeader() {
               <HeaderIcon name="signIn" className="h-5 w-5" />
             </Link>
           )}
-          <DisplayPreferences />
+          <DisplayPreferences iconOnly />
         </div>
 
         <nav aria-label={t('student:public.navigation')} className="hidden items-center justify-end gap-1 lg:flex">
@@ -88,7 +88,7 @@ export default function StudentSiteHeader() {
               <span>{t('student:public.studentSignIn')}</span>
             </Link>
           ) : null}
-          <DisplayPreferences className="ml-1" />
+          <DisplayPreferences iconOnly className="ml-1" />
           <NavLink
             to="/cart"
             aria-label={`${t('orders:cart.viewCart')}, ${totals.itemCount} ${t('student:public.items')}, ${formatCurrencyPaise(totals.totalPaise, i18n.language)}`}
