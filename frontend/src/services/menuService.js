@@ -1,7 +1,48 @@
 import { supabase } from '../lib/supabase.js';
 import { buildFoodImageObjectPath, validateFoodImageFile } from '../lib/menuValidation.js';
+import { optimizeFoodImage } from '../lib/foodImageOptimizer.js';
 
 const FOOD_IMAGES_BUCKET = 'food-images';
+
+function createPublicReadCache(ttlMs) {
+  let snapshot = null;
+  let request = null;
+
+  return async function readPublicResource(load, emptyData, normalize, { force = false } = {}) {
+    if (!supabase) return { data: emptyData, error: new Error('Supabase is not configured.'), stale: false };
+    if (request) return request;
+    if (!force && snapshot && Date.now() - snapshot.loadedAt < ttlMs) {
+      return { data: snapshot.data, error: null, stale: false };
+    }
+
+    request = (async () => {
+      try {
+        const { data, error } = await load();
+        if (error) return snapshot
+          ? { data: snapshot.data, error, stale: true }
+          : { data: emptyData, error, stale: false };
+        const value = normalize(data);
+        snapshot = { data: value, loadedAt: Date.now() };
+        return { data: value, error: null, stale: false };
+      } catch (error) {
+        return snapshot
+          ? { data: snapshot.data, error, stale: true }
+          : { data: emptyData, error, stale: false };
+      }
+    })();
+
+    try {
+      return await request;
+    } finally {
+      request = null;
+    }
+  };
+}
+
+const readCachedPublicMenu = createPublicReadCache(15_000);
+const readCachedPublicWorkload = createPublicReadCache(10_000);
+const readCachedPublicSurplusOffers = createPublicReadCache(15_000);
+let publicFoodPollRequest = null;
 
 function generateUniqueId() {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -134,12 +175,13 @@ export async function saveFoodItemWithOptionalImage({
       return { data: null, error: { code: fileCheck.code, message: fileCheck.code } };
     }
 
-    uploadedPath = buildFoodImageObjectPath(shopId, imageFile.type, generateUniqueId());
+    const uploadFile = await optimizeFoodImage(imageFile);
+    uploadedPath = buildFoodImageObjectPath(shopId, uploadFile.type, generateUniqueId());
     const { error: uploadErr } = await supabase.storage
       .from(FOOD_IMAGES_BUCKET)
-      .upload(uploadedPath, imageFile, {
-        cacheControl: '3600',
-        contentType: imageFile.type,
+      .upload(uploadedPath, uploadFile, {
+        cacheControl: '31536000',
+        contentType: uploadFile.type,
         upsert: false
       });
 
@@ -213,50 +255,57 @@ export const fetchStudentMenu = fetchPublicMenu;
 export async function fetchPublicMenu() {
   if (!supabase) return { shops: [], categories: [], items: [], error: new Error('Supabase is not configured.') };
 
-  try {
-    const { data, error } = await supabase.rpc('get_public_menu');
-    if (error) {
-      console.error('[public-menu] Supabase RPC failed', {
-        code: error.code || 'UNKNOWN'
-      });
-      return { shops: [], categories: [], items: [], error };
+  const result = await readCachedPublicMenu(
+    () => supabase.rpc('get_public_menu'),
+    { shops: [], categories: [], items: [] },
+    (data) => {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('get_public_menu returned an unexpected response shape.');
+      }
+      return {
+        shops: Array.isArray(data.shops) ? data.shops : [],
+        categories: Array.isArray(data.categories) ? data.categories : [],
+        items: Array.isArray(data.items) ? data.items : []
+      };
     }
-
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      const responseError = new Error('get_public_menu returned an unexpected response shape.');
-      console.error('[public-menu] Invalid RPC response');
-      return { shops: [], categories: [], items: [], error: responseError };
-    }
-
-    return {
-      shops: Array.isArray(data.shops) ? data.shops : [],
-      categories: Array.isArray(data.categories) ? data.categories : [],
-      items: Array.isArray(data.items) ? data.items : [],
-      error: null
-    };
-  } catch (error) {
-    console.error('[public-menu] Request threw before returning a Supabase response', {
-      name: error?.name || 'UnknownError'
-    });
-    return { shops: [], categories: [], items: [], error };
-  }
+  );
+  if (result.error) console.error('[public-menu] RPC failed', { code: result.error.code || 'UNKNOWN' });
+  return { ...result.data, error: result.error, stale: result.stale };
 }
 
 /** Privacy-safe public aggregates only; never returns order identifiers or customer data. */
 export async function fetchPublicShopWorkload() {
-  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.rpc('get_public_shop_workload');
-  if (error) return { data: null, error };
-  if (!data || !Array.isArray(data.shops)) {
-    return { data: null, error: new Error('Public workload response is invalid.') };
-  }
-  return { data, error: null };
+  const result = await readCachedPublicWorkload(
+    () => supabase.rpc('get_public_shop_workload'),
+    { updated_at: '', shops: [] },
+    (data) => {
+      if (!data || !Array.isArray(data.shops)) throw new Error('Public workload response is invalid.');
+      return data;
+    }
+  );
+  if (result.error) console.warn('[public-workload] RPC failed', {
+    code: result.error.code || 'UNKNOWN',
+    status: Number.isFinite(result.error.status) ? result.error.status : undefined
+  });
+  return result;
 }
 
 export async function fetchPublicFoodPolls() {
   if (!supabase) return { data: [], error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.rpc('get_public_food_polls');
-  return { data: Array.isArray(data) ? data : [], error };
+  if (publicFoodPollRequest) return publicFoodPollRequest;
+  publicFoodPollRequest = (async () => {
+    try {
+      const { data, error } = await supabase.rpc('get_public_food_polls');
+      return { data: Array.isArray(data) ? data : [], error };
+    } catch (error) {
+      return { data: [], error };
+    }
+  })();
+  try {
+    return await publicFoodPollRequest;
+  } finally {
+    publicFoodPollRequest = null;
+  }
 }
 
 export async function voteFoodPoll(pollId, optionId) {
@@ -287,9 +336,11 @@ export async function closeFoodPoll(pollId) {
 }
 
 export async function fetchPublicSurplusOffers() {
-  if (!supabase) return { data: [], error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.rpc('get_public_surplus_offers');
-  return { data: Array.isArray(data?.offers) ? data.offers : [], error };
+  return readCachedPublicSurplusOffers(
+    () => supabase.rpc('get_public_surplus_offers'),
+    [],
+    (data) => Array.isArray(data?.offers) ? data.offers : []
+  );
 }
 
 export async function fetchShopSurplusOffers(shopId) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getBudgetCombinations, getPreparationEstimate, getQuickBreakRecommendations } from './studentRecommendations.js';
+import { getBudgetCombinations, getBudgetRecommendations, getPreparationEstimate, getQuickBreakRecommendations } from './studentRecommendations.js';
 
 const menu = [
   { id: 'tea', name_en: 'Tea', price_paise: 1000, is_available: true, estimated_prep_minutes: 3 },
@@ -16,9 +16,49 @@ test('QuickBreak filters on configured dish prep and queue range without guessin
   assert.deepEqual(getQuickBreakRecommendations([{ ...menu[0], estimated_prep_minutes: null }], 5, workload), []);
 });
 
+test('QuickBreak uses the configured dish estimate when live workload is unavailable', () => {
+  const estimate = getPreparationEstimate(menu[0], null);
+  assert.deepEqual(estimate, { min: 3, max: 3, queueUnavailable: true });
+  assert.deepEqual(getQuickBreakRecommendations(menu, 15, null).map((item) => item.id), ['tea', 'snack', 'meal']);
+  assert.deepEqual(getQuickBreakRecommendations(menu, 5, { estimate_available: false }).map((item) => item.id), ['tea', 'snack']);
+  assert.deepEqual(getQuickBreakRecommendations([{ ...menu[0], estimated_prep_minutes: null }], 15, null), []);
+});
+
+test('QuickBreak supports each time option and leaves the menu unchanged for no limit', () => {
+  assert.deepEqual(getQuickBreakRecommendations(menu, 5, null).map((item) => item.id), ['tea', 'snack']);
+  assert.deepEqual(getQuickBreakRecommendations(menu, 10, null).map((item) => item.id), ['tea', 'snack']);
+  assert.deepEqual(getQuickBreakRecommendations(menu, 15, null).map((item) => item.id), ['tea', 'snack', 'meal']);
+  assert.deepEqual(getQuickBreakRecommendations(menu, 20, null).map((item) => item.id), ['tea', 'snack', 'meal']);
+  assert.deepEqual(getQuickBreakRecommendations(menu, 30, null).map((item) => item.id), ['tea', 'snack', 'meal']);
+  assert.deepEqual(getQuickBreakRecommendations(menu, 'any', null).map((item) => item.id), ['tea', 'snack', 'meal']);
+});
+
 test('budget combinations use actual current prices, availability, and remaining cart budget', () => {
   const combinations = getBudgetCombinations(menu, 3000, { cartTotalPaise: 500 });
   assert.deepEqual(combinations[0].items.map((item) => item.id), ['tea', 'snack']);
   assert.equal(combinations.some((group) => group.items.some((item) => item.id === 'sold')), false);
   assert.deepEqual(getBudgetCombinations(menu, 4000, { timeLimit: 5 }).flatMap((group) => group.items.map((item) => item.id)).includes('meal'), false);
+});
+
+test('budget recommendations retain every affordable item and include exact-budget prices', () => {
+  const options = getBudgetRecommendations([
+    ...menu,
+    { id: 'exact', price_paise: 3000, is_available: true, estimated_prep_minutes: 8 },
+    { id: 'expensive', price_paise: 3001, is_available: true }
+  ], 3000);
+  assert.deepEqual(options.items.map((item) => item.id), ['tea', 'snack', 'exact']);
+  assert.equal(options.combinations.some((group) => group.items.some((item) => item.id === 'exact')), false);
+});
+
+test('budget combinations account for existing cart total without hiding affordable singles', () => {
+  const options = getBudgetRecommendations(menu, 3000, { cartTotalPaise: 3000 });
+  assert.deepEqual(options.items.map((item) => item.id), ['tea', 'snack']);
+  assert.deepEqual(options.combinations, []);
+});
+
+test('budget and time limits combine while leaving unrelated available items out', () => {
+  const workload = { estimate_available: false };
+  const options = getBudgetRecommendations(menu, 3000, { workload, timeLimit: 5 });
+  assert.deepEqual(options.items.map((item) => item.id), ['tea', 'snack']);
+  assert.deepEqual(options.combinations[0].items.map((item) => item.id), ['tea', 'snack']);
 });

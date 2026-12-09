@@ -12,7 +12,7 @@ import { saveAuthReturnPath } from '../../lib/authNavigation.js';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText, matchesLocalizedSearch } from '../../i18n/localizedContent.js';
 import LoadingState from '../../components/common/LoadingState.jsx';
-import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, voteFoodPoll } from '../../services/menuService.js';
+import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, subscribeToMenuUpdates, voteFoodPoll } from '../../services/menuService.js';
 import { fetchOrderQrToken } from '../../services/qrService.js';
 import {
   cancelStudentOrder,
@@ -38,7 +38,7 @@ import { formatOrderToken } from '../../lib/orderToken.js';
 import { isValidEmailAddress, normalizeEmailAddress } from '../../lib/accountManagement.js';
 import { splitStudentOrdersByTab } from '../../lib/studentOrderViews.js';
 import { getDemoMenuImage } from '../../lib/demoMenuImages.js';
-import { getBudgetCombinations, getPreparationEstimate, getQuickBreakRecommendations } from '../../lib/studentRecommendations.js';
+import { getBudgetRecommendations, getPreparationEstimate, getQuickBreakRecommendations } from '../../lib/studentRecommendations.js';
 import { mapAuthError } from '../../lib/roles.js';
 import DisplayPreferences from '../../components/common/DisplayPreferences.jsx';
 
@@ -263,10 +263,13 @@ export function StudentMenuPage({ publicMode = false }) {
   const [loading, setLoading] = useState(true);
   const [offersLoaded, setOffersLoaded] = useState(false);
   const [menuError, setMenuError] = useState(false);
+  const [menuStale, setMenuStale] = useState(false);
   const [failedImageIds, setFailedImageIds] = useState(() => new Set());
   const [workloads, setWorkloads] = useState({});
   const [workloadUpdatedAt, setWorkloadUpdatedAt] = useState('');
   const [workloadUnavailable, setWorkloadUnavailable] = useState(false);
+  const [workloadStale, setWorkloadStale] = useState(false);
+  const [workloadLoading, setWorkloadLoading] = useState(true);
   const [openFeature, setOpenFeature] = useState(null);
   const [quickBreakLimit, setQuickBreakLimit] = useState('any');
   const [budgetChoice, setBudgetChoice] = useState('none');
@@ -281,19 +284,24 @@ export function StudentMenuPage({ publicMode = false }) {
   const isPublic = publicMode || !profile;
 
   const loadMenu = useCallback(async () => {
-    setMenuError(false);
     try {
       const res = isPublic ? await fetchPublicMenu() : await fetchStudentMenu();
-      if (res.error) { setMenuError(true); return; }
+      if (res.error && !res.stale) {
+        setMenuError(true);
+        setMenuStale(true);
+        return;
+      }
       setShops(res.shops);
       setCategories(res.categories);
       setItems(res.items);
       setFailedImageIds(new Set());
       setSelectedShopId((prev) => res.shops.some((shop) => shop.id === prev) ? prev : res.shops[0]?.id || '');
-      setMenuError(Boolean(res.error));
+      setMenuError(false);
+      setMenuStale(Boolean(res.stale));
     } catch (error) {
       console.error('[menu] Unexpected load failure', { name: error?.name || 'UnknownError' });
       setMenuError(true);
+      setMenuStale(true);
     } finally {
       setLoading(false);
     }
@@ -301,24 +309,34 @@ export function StudentMenuPage({ publicMode = false }) {
 
   useEffect(() => {
     loadMenu();
-    const timer = window.setInterval(loadMenu, 15000);
-    return () => window.clearInterval(timer);
-  }, [loadMenu]);
+    if (isPublic) {
+      const timer = window.setInterval(loadMenu, 120000);
+      return () => window.clearInterval(timer);
+    }
+    return subscribeToMenuUpdates('student-menu-live', null, loadMenu);
+  }, [isPublic, loadMenu]);
 
   const loadWorkload = useCallback(async () => {
-    const result = await fetchPublicShopWorkload();
-    if (result.error) {
+    try {
+      const result = await fetchPublicShopWorkload();
+      if (result.data?.shops) {
+        setWorkloads(Object.fromEntries(result.data.shops.map((shop) => [shop.shop_id, shop])));
+        setWorkloadUpdatedAt(result.data.updated_at || '');
+      }
+      setWorkloadUnavailable(Boolean(result.error && !result.stale));
+      setWorkloadStale(Boolean(result.stale));
+    } catch (error) {
+      console.warn('[public-workload] Request failed', { name: error?.name || 'UnknownError' });
       setWorkloadUnavailable(true);
-      return;
+      setWorkloadStale(true);
+    } finally {
+      setWorkloadLoading(false);
     }
-    setWorkloads(Object.fromEntries(result.data.shops.map((shop) => [shop.shop_id, shop])));
-    setWorkloadUpdatedAt(result.data.updated_at || '');
-    setWorkloadUnavailable(false);
   }, []);
 
   useEffect(() => {
     loadWorkload();
-    const timer = window.setInterval(loadWorkload, 30000);
+    const timer = window.setInterval(loadWorkload, 45000);
     return () => window.clearInterval(timer);
   }, [loadWorkload]);
 
@@ -330,19 +348,22 @@ export function StudentMenuPage({ publicMode = false }) {
 
   useEffect(() => {
     loadFoodPolls();
-    const timer = window.setInterval(loadFoodPolls, 60000);
+    const timer = window.setInterval(loadFoodPolls, 90000);
     return () => window.clearInterval(timer);
   }, [loadFoodPolls]);
 
   const loadSurplusOffers = useCallback(async () => {
     const result = await fetchPublicSurplusOffers();
-    setSurplusError(Boolean(result.error));
-    if (!result.error) { setSurplusOffers(result.data); setOffersLoaded(true); }
+    setSurplusError(Boolean(result.error && !result.stale));
+    if ((!result.error || result.stale) && Array.isArray(result.data)) {
+      setSurplusOffers(result.data);
+      setOffersLoaded(true);
+    }
   }, []);
 
   useEffect(() => {
     loadSurplusOffers();
-    const timer = window.setInterval(loadSurplusOffers, 15000);
+    const timer = window.setInterval(loadSurplusOffers, 90000);
     return () => window.clearInterval(timer);
   }, [loadSurplusOffers]);
 
@@ -386,15 +407,19 @@ export function StudentMenuPage({ publicMode = false }) {
   );
   const validBudget = Number.isFinite(budgetLimitPaise) && budgetLimitPaise > 0;
   const menuItems = validBudget
-    ? timeMatches.filter((item) => item.is_available && item.price_paise <= budgetLimitPaise - totals.subtotalPaise)
+    ? timeMatches.filter((item) => item.is_available && Number(item.price_paise) <= budgetLimitPaise)
     : timeMatches;
   const quickBreakItems = menuItems.filter((item) => recommendationItems.includes(item)).slice(0, 4);
   const visibleOffers = surplusOffers.filter((offer) => !selectedShopId || offer.shop_id === selectedShopId);
-  const budgetCombinations = useMemo(() => !validBudget ? [] : getBudgetCombinations(
+  const budgetRecommendations = useMemo(() => !validBudget ? { items: [], combinations: [] } : getBudgetRecommendations(
     recommendationItems,
     budgetLimitPaise,
     { cartTotalPaise: totals.subtotalPaise, workload: activeWorkload, timeLimit: quickBreakLimit }
   ), [activeWorkload, budgetLimitPaise, recommendationItems, quickBreakLimit, totals.subtotalPaise, validBudget]);
+  const hasConfiguredPrepEstimates = useMemo(
+    () => recommendationItems.some((item) => getPreparationEstimate(item, null)),
+    [recommendationItems]
+  );
 
   function addSuggestedItem(item) {
     const stock = getAvailableStock(item);
@@ -463,7 +488,7 @@ export function StudentMenuPage({ publicMode = false }) {
           <section className="flex min-w-0 flex-col justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-950" aria-live="polite">
             <h2 className="text-sm font-bold">{t('student:smart.liveTitle')}</h2>
             <p className="text-xs leading-snug">
-              {workloadUnavailable || !activeWorkload ? t('student:smart.unavailable') : (
+              {workloadLoading && !activeWorkload ? t('common:loading') : workloadUnavailable || !activeWorkload ? t('student:smart.unavailable') : (
                 <>
                   {t(`student:smart.level.${activeWorkload.workload_level}`)} · {activeWorkload.estimate_available && activeWorkload.wait_min_minutes != null
                     ? t('student:smart.waitRange', { min: formatNumber(activeWorkload.wait_min_minutes, i18n.language), max: formatNumber(activeWorkload.wait_max_minutes, i18n.language) })
@@ -579,15 +604,19 @@ export function StudentMenuPage({ publicMode = false }) {
         {quickBreakLimit !== 'any' && (
           <div className="mt-4 border-t border-stone-100 pt-4">
             <h3 className="text-sm font-bold text-stone-900">{t('student:smart.quickTitle')}</h3>
-            {workloadUnavailable || !activeWorkload?.estimate_available ? (
-              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.estimateUnavailable')}</p>
-            ) : quickBreakItems.length === 0 ? (
-              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.noQuickItems')}</p>
+            {(workloadUnavailable || workloadStale || !activeWorkload?.estimate_available) && (
+              <p className="mt-2 text-sm leading-5 text-stone-600">{t('student:smart.queueUnavailableForEstimate')}</p>
+            )}
+            {quickBreakItems.length === 0 ? (
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <p className="text-sm leading-5 text-stone-600">{hasConfiguredPrepEstimates ? t('student:smart.noQuickItems') : t('student:smart.prepTimesUnavailable')}</p>
+                <button type="button" onClick={() => setQuickBreakLimit('any')} className="min-h-11 rounded-lg border border-stone-300 px-3 text-sm font-semibold text-stone-800 hover:bg-stone-50">{t('student:smart.clearTimeFilter')}</button>
+              </div>
             ) : (
               <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {quickBreakItems.map((item) => {
                   const estimate = getPreparationEstimate(item, activeWorkload);
-                  return <li key={item.id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{getLocalizedText(item, 'name_en', 'name_hi', i18n.language)}</p><p className="mt-1 text-xs font-medium text-stone-600">{t('student:smart.estimateRange', { min: formatNumber(estimate.min, i18n.language), max: formatNumber(estimate.max, i18n.language) })}</p></div><button type="button" onClick={() => addSuggestedItem(item)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('orders:cart.addToCart')}</button></li>;
+                  return <li key={item.id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{getLocalizedText(item, 'name_en', 'name_hi', i18n.language)}</p><p className="mt-1 text-xs font-medium text-stone-600">{estimate.queueUnavailable ? t('student:smart.basePrepEstimate', { minutes: formatNumber(estimate.min, i18n.language) }) : t('student:smart.estimateRange', { min: formatNumber(estimate.min, i18n.language), max: formatNumber(estimate.max, i18n.language) })}</p></div><button type="button" onClick={() => addSuggestedItem(item)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('orders:cart.addToCart')}</button></li>;
                 })}
               </ul>
             )}
@@ -597,19 +626,35 @@ export function StudentMenuPage({ publicMode = false }) {
         {budgetChoice !== 'none' && (
           <div className="mt-4 border-t border-stone-100 pt-4">
             <h3 className="text-sm font-bold text-stone-900">{t('student:smart.budgetTitle')}</h3>
-            {budgetLimitPaise == null || !Number.isFinite(budgetLimitPaise) ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.enterBudget')}</p> : budgetCombinations.length === 0 ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.noBudgetMatches')}</p> : (
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {budgetCombinations.map((combo) => <li key={combo.items.map((item) => item.id).join(':')} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{combo.items.map((item) => getLocalizedText(item, 'name_en', 'name_hi', i18n.language)).join(' + ')}</p><p className="mt-1 text-sm font-bold text-emerald-900">{formatCurrencyPaise(combo.totalPaise, i18n.language)}</p></div><button type="button" onClick={() => addSuggestedCombination(combo)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('student:smart.addCombo')}</button></li>)}
-              </ul>
+            {budgetLimitPaise == null || !Number.isFinite(budgetLimitPaise) ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.enterBudget')}</p> : budgetRecommendations.items.length === 0 && budgetRecommendations.combinations.length === 0 ? (
+              <p className="mt-2 text-sm text-stone-600">{t('student:smart.noBudgetMatches')}</p>
+            ) : (
+              <div className="mt-3 space-y-4">
+                {budgetRecommendations.items.length > 0 && <section aria-label={t('student:smart.budgetItemsTitle')}>
+                  <h4 className="text-sm font-semibold text-stone-700">{t('student:smart.budgetItemsTitle')}</h4>
+                  <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {budgetRecommendations.items.map((item) => <li key={item.id} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{getLocalizedText(item, 'name_en', 'name_hi', i18n.language)}</p><p className="mt-1 text-sm font-bold text-emerald-900">{formatCurrencyPaise(item.price_paise, i18n.language)}</p></div><button type="button" onClick={() => addSuggestedItem(item)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('orders:cart.addToCart')}</button></li>)}
+                  </ul>
+                </section>}
+                <section aria-label={t('student:smart.budgetCombinationsTitle')}>
+                  <h4 className="text-sm font-semibold text-stone-700">{t('student:smart.budgetCombinationsTitle')}</h4>
+                  {budgetRecommendations.combinations.length === 0 ? <p className="mt-2 text-sm text-stone-600">{t('student:smart.noBudgetCombinations')}</p> : (
+                    <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {budgetRecommendations.combinations.map((combo) => <li key={combo.items.map((item) => item.id).join(':')} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold text-stone-950">{combo.items.map((item) => getLocalizedText(item, 'name_en', 'name_hi', i18n.language)).join(' + ')}</p><p className="mt-1 text-sm font-bold text-emerald-900">{formatCurrencyPaise(combo.totalPaise, i18n.language)}</p></div><button type="button" onClick={() => addSuggestedCombination(combo)} className="min-h-11 shrink-0 rounded-lg bg-emerald-800 px-3 text-sm font-semibold text-white">{t('student:smart.addCombo')}</button></li>)}
+                    </ul>
+                  )}
+                </section>
+              </div>
             )}
           </div>
         )}
           </section>
         )}
 
+        {menuStale && items.length > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">{t('student:public.staleMenu')}</p>}
         {loading ? (
           <LoadingState label={t('common:loading')} variant="menu" />
-        ) : menuError ? (
+        ) : menuError && items.length === 0 ? (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-900">
             <p>{t('student:public.menuLoadError')}</p>
             <button type="button" onClick={loadMenu} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-red-300 bg-white px-4 font-semibold text-red-900 hover:bg-red-100">{t('student:public.retry')}</button>
@@ -666,6 +711,8 @@ export function StudentMenuPage({ publicMode = false }) {
                           alt={name}
                           loading="lazy"
                           decoding="async"
+                          width="640"
+                          height="480"
                           onError={() => setFailedImageIds((previous) => new Set(previous).add(`${item.id}:${imageKind}`))}
                           className="h-full w-full object-cover"
                         />

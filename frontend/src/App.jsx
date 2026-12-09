@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { Component, lazy, Suspense, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
@@ -24,17 +24,43 @@ const ShopkeeperQrScanPage = lazy(() => import('./pages/shopkeeper/ShopkeeperQrS
 const ShopkeeperProfilePage = lazy(() => import('./pages/shopkeeper/ShopkeeperProfilePage.jsx'));
 const StudentLayout = lazy(() => import('./pages/student/StudentLayout.jsx'));
 const PublicHomePage = lazy(() => import('./pages/PublicHomePage.jsx'));
+const ShopkeeperDashboardHome = lazy(() => import('./pages/shopkeeper/ShopkeeperPages.jsx').then((module) => ({ default: module.ShopkeeperDashboardHome })));
+const ShopkeeperOrdersTab = lazy(() => import('./pages/shopkeeper/ShopkeeperPages.jsx').then((module) => ({ default: module.ShopkeeperOrdersTab })));
+const ShopkeeperSummaryPage = lazy(() => import('./pages/shopkeeper/ShopkeeperPages.jsx').then((module) => ({ default: module.ShopkeeperSummaryPage })));
+const StudentCartPage = lazy(() => import('./pages/student/StudentPages.jsx').then((module) => ({ default: module.StudentCartPage })));
+const StudentOrdersPage = lazy(() => import('./pages/student/StudentPages.jsx').then((module) => ({ default: module.StudentOrdersPage })));
+const StudentProfilePage = lazy(() => import('./pages/student/StudentPages.jsx').then((module) => ({ default: module.StudentProfilePage })));
 
-import {
-  ShopkeeperDashboardHome,
-  ShopkeeperOrdersTab,
-  ShopkeeperSummaryPage
-} from './pages/shopkeeper/ShopkeeperPages.jsx';
-import {
-  StudentCartPage,
-  StudentOrdersPage,
-  StudentProfilePage
-} from './pages/student/StudentPages.jsx';
+class LazyRouteErrorBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error) {
+    console.error('[app] Lazy route failed to load', { name: error?.name || 'UnknownError' });
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 px-5 text-center">
+          <p role="alert" className="text-base font-semibold text-stone-800">{this.props.t('routeLoadFailed')}</p>
+          <button type="button" onClick={() => window.location.reload()} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white hover:bg-emerald-900">
+            {this.props.t('reloadPage')}
+          </button>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function RouteLoadErrorBoundary({ children }) {
+  const { t } = useTranslation('common');
+  return <LazyRouteErrorBoundary t={t}>{children}</LazyRouteErrorBoundary>;
+}
 
 function LoadingPage() {
   const { t } = useTranslation('common');
@@ -55,8 +81,9 @@ function RootEntry() {
   }, [profile, requestedPath]);
 
   if (!isConfigured) return <ConfigurationUnavailable />;
-  if (loading) return <LoadingPage />;
   if (restoredPath) return <Navigate to={restoredPath} replace />;
+  // The public menu does not need the student profile request to finish first.
+  if (loading) return <PublicHomePage />;
   return <PublicHomePage />;
 }
 
@@ -109,8 +136,9 @@ export default function App() {
       <AuthProvider>
         <CartProvider>
           <BrowserRouter>
-            <Suspense fallback={<LoadingPage />}>
-            <Routes>
+            <RouteLoadErrorBoundary>
+              <Suspense fallback={<LoadingPage />}>
+                <Routes>
               <Route path="/" element={<RootEntry />} />
               <Route path="/cart" element={<StudentLayout><StudentCartPage /></StudentLayout>} />
               <Route path="/student/sign-in" element={<LoginPage flow="student" />} />
@@ -156,8 +184,9 @@ export default function App() {
               <Route path="/onboarding/*" element={<Navigate to="/" replace />} />
               <Route path="/shop-access-denied" element={<Navigate to="/shopkeeper" replace />} />
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-            </Suspense>
+                </Routes>
+              </Suspense>
+            </RouteLoadErrorBoundary>
           </BrowserRouter>
         </CartProvider>
       </AuthProvider>

@@ -1,4 +1,3 @@
-import { load } from '@cashfreepayments/cashfree-js';
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
 import { savePaymentCartSnapshot, savePendingPaymentOrderId } from '../lib/paymentReturn.js';
 
@@ -23,6 +22,7 @@ function sanitizedOrderDiagnostic(error) {
 
 async function getCashfreeSdk() {
   if (!cashfreeInstance) {
+    const { load } = await import('@cashfreepayments/cashfree-js');
     const mode = supabaseConfigStatus.cashfreeEnv === 'production' ? 'production' : 'sandbox';
     cashfreeInstance = await load({ mode });
   }

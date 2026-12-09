@@ -17,6 +17,8 @@
   "save": "Save",
   "cancel": "Cancel",
   "retry": "Retry",
+  "routeLoadFailed": "This page could not be loaded. Check your connection and try again.",
+  "reloadPage": "Reload page",
   "saving": "Saving...",
   "saved": "Saved successfully.",
   "signOut": "Sign Out",
