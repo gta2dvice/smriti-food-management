@@ -49,9 +49,18 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const { data: qrRow, error: tokenErr } = await adminClient.rpc('ensure_order_qr_token', {
+    interface EnsureQrTokenRow {
+      id: string;
+      order_id: string;
+      status: string;
+      nonce: string;
+      expires_at: string;
+    }
+
+    const { data: qrRowRaw, error: tokenErr } = await adminClient.rpc('ensure_order_qr_token', {
       p_order_id: order.id
     }).single();
+    const qrRow = qrRowRaw as EnsureQrTokenRow | null;
 
     if (tokenErr || !qrRow || qrRow.order_id !== order.id) {
       console.error('Pickup QR token lookup failed', { code: tokenErr?.code ?? 'INVALID_TOKEN_ROW' });

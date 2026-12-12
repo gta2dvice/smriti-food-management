@@ -307,18 +307,3 @@ html[data-theme="dark"] .shadow-sm { box-shadow: var(--smriti-card-shadow); }
     transition-duration: 0.01ms !important;
   }
 }
-@media (min-width: 64rem) {
-  .student-menu-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .student-menu-toolbar > * {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  .student-menu-toolbar > [role="group"] {
-    flex-basis: 100%;
-  }
-}

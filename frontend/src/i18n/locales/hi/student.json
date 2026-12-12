@@ -19,6 +19,9 @@
     }
   },
   "shortcuts": {
+    "discoveryModes": "मेन्यू देखने के तरीके",
+    "filters": "मेन्यू फ़िल्टर",
+    "backToMenu": "मेन्यू पर वापस जाएँ",
     "quickBreak": {
       "label": "क्विकब्रेक",
       "description": "समय बचाएँ"
@@ -41,10 +44,11 @@
   "public": {
     "navigation": "मुख्य नेविगेशन",
     "account": "खाता",
+    "studentGreeting": "नमस्ते, {{name}}",
     "studentSignIn": "विद्यार्थी साइन इन",
     "items": "आइटम",
     "eyebrow": "स्मृति कैंपस कैंटीन",
-    "heading": "मेनू देखें",
+    "heading": "मेन्यू",
     "subtitle": "कैंपस काउंटर देखें, अपनी पसंद चुनें और साइन इन करने से पहले अनुमानित कुल राशि जानें।",
     "welcomeTitle": "अच्छा खाना। कम इंतज़ार।",
     "welcomeSubtitle": "पहले से ऑर्डर करें और कैंपस ब्रेक का आनंद लें।",
@@ -58,8 +62,30 @@
     "clearFilters": "खोज और फ़िल्टर हटाएं"
   },
   "smart": {
-    "liveTitle": "कैंटीन का लाइव कार्यभार",
+    "recommendedMenuItems": "सुझाए गए व्यंजन",
+    "otherMenuItems": "मेनू के अन्य व्यंजन",
+    "noOrderableItems": "इस चयन में अभी कार्ट में जोड़ने के लिए कोई व्यंजन उपलब्ध नहीं है।",
+    "lastUpdatedWorkload": "पिछली उपलब्ध भीड़ की जानकारी",
+    "liveTitle": "लाइव कैंटीन",
     "updated": "अपडेट: {{time}}",
+    "activeOrders": "{{count}} सक्रिय ऑर्डर",
+    "preparingCount": "{{count}} तैयार हो रहे हैं",
+    "readyCount": "{{count}} लेने के लिए तैयार",
+    "activeOrdersLabel": "सक्रिय",
+    "preparingCountLabel": "तैयार हो रहे हैं",
+    "readyCountLabel": "तैयार",
+    "estimatedWaitLabel": "अनुमानित प्रतीक्षा",
+    "fitsAvailableTime": "आपके उपलब्ध समय में",
+    "withinBudget": "आपके बजट में",
+    "zeroWorkload": "कम भीड़",
+    "noCanteenSelected": "ऑर्डर गतिविधि देखने के लिए कैंटीन चुनें।",
+    "demoData": "डेमो डेटा · स्थानीय सिमुलेशन",
+    "scenarioLabel": "डेमो कार्यभार",
+    "scenario": {
+      "low": "कम भीड़",
+      "moderate": "मध्यम भीड़",
+      "busy": "अधिक भीड़"
+    },
     "loadingWorkload": "मौजूदा ऑर्डर की जानकारी देख रहे हैं…",
     "staleWorkload": "पिछली उपलब्ध जानकारी दिखाई जा रही है; नया डेटा नहीं मिल सका।",
     "unavailable": "लाइव कार्यभार अभी उपलब्ध नहीं है।",
@@ -71,10 +97,10 @@
     },
     "preparingOrders": "{{count}} भुगतान किए ऑर्डर तैयार होने हैं",
     "pickupOrders": "{{count}} ऑर्डर लेने के लिए तैयार हैं",
-    "waitRange": "रसोई का अनुमानित समय: {{min}}–{{max}} मिनट",
+    "waitRange": "{{min}}–{{max}} मिनट",
     "queueUnavailableForEstimate": "लाइव प्रतीक्षा समय उपलब्ध नहीं है; सुझाव केवल दर्ज तैयारी समय पर आधारित हैं।",
     "historicalAverage": "हाल के पूरे ऑर्डर की तैयारी में औसतन {{minutes}} मिनट लगे",
-    "waitUnavailable": "कैंटीन की तैयारी जानकारी मिलने तक समय का अनुमान उपलब्ध नहीं है",
+    "waitUnavailable": "उपलब्ध नहीं",
     "digitalActivityOnly": "यह डिजिटल ऑर्डर पर आधारित है, लोगों की वास्तविक भीड़ पर नहीं।",
     "title": "अपने ब्रेक की योजना बनाएं",
     "subtitle": "सुझाव मौजूदा मेनू कीमतों, दर्ज तैयारी समय और लाइव ऑर्डर पर आधारित हैं।",
@@ -92,6 +118,7 @@
     "clearTimeFilter": "समय फ़िल्टर हटाएं",
     "estimateRange": "अनुमानित {{min}}–{{max}} मिनट",
     "basePrepEstimate": "व्यंजन की तैयारी का अनुमान: {{minutes}} मिनट; लाइव प्रतीक्षा समय शामिल नहीं",
+    "demoPrepEstimate": "डेमो तैयारी अनुमान",
     "budgetTitle": "बजट के सुझाव",
     "budgetItemsTitle": "एक आइटम के बजट में उपलब्ध चीज़ें",
     "budgetCombinationsTitle": "बाकी कार्ट बजट में दो आइटम के संयोजन",
@@ -105,6 +132,7 @@
     "addCombo": "चुनाव कार्ट में डालें"
   },
   "polls": {
+    "voteError": "आपका वोट सेव नहीं हो सका। फिर से कोशिश करें।",
     "title": "आने वाले मेनू के लिए अपनी पसंद बताएं",
     "description": "भविष्य में शामिल हो सकने वाले व्यंजन के लिए अपनी पसंद चुनें। ऐप में परिणाम समूह के रूप में दिखते हैं; मेनू बदलने की गारंटी नहीं है।",
     "loadError": "खाने के सर्वे अभी उपलब्ध नहीं हैं।",

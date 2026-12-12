@@ -19,6 +19,9 @@
     }
   },
   "shortcuts": {
+    "discoveryModes": "Menu discovery modes",
+    "filters": "Menu filters",
+    "backToMenu": "Back to menu",
     "quickBreak": {
       "label": "QuickBreak",
       "description": "Save time"
@@ -41,10 +44,11 @@
   "public": {
     "navigation": "Main navigation",
     "account": "Account",
+    "studentGreeting": "Hello, {{name}}",
     "studentSignIn": "Student Sign In",
     "items": "items",
     "eyebrow": "Smriti campus canteen",
-    "heading": "Explore the menu",
+    "heading": "Menu",
     "subtitle": "Browse campus counters, choose what you like, and see an estimated total before signing in.",
     "welcomeTitle": "Good food. Less waiting.",
     "welcomeSubtitle": "Order ahead and enjoy your campus break.",
@@ -58,8 +62,30 @@
     "clearFilters": "Clear search and filters"
   },
   "smart": {
-    "liveTitle": "Live canteen workload",
+    "recommendedMenuItems": "Recommended Menu Items",
+    "otherMenuItems": "Other Menu Items",
+    "noOrderableItems": "No items in this selection are currently available to add.",
+    "lastUpdatedWorkload": "Last known workload",
+    "liveTitle": "Live canteen",
     "updated": "Updated {{time}}",
+    "activeOrders": "{{count}} active orders",
+    "preparingCount": "{{count}} preparing",
+    "readyCount": "{{count}} ready for pickup",
+    "activeOrdersLabel": "Active",
+    "preparingCountLabel": "Preparing",
+    "readyCountLabel": "Ready",
+    "estimatedWaitLabel": "Estimated wait",
+    "fitsAvailableTime": "Fits your available time",
+    "withinBudget": "Within your budget",
+    "zeroWorkload": "Low traffic",
+    "noCanteenSelected": "Choose a canteen to see its current order activity.",
+    "demoData": "Demo Data · simulated locally",
+    "scenarioLabel": "Demo workload",
+    "scenario": {
+      "low": "Low traffic",
+      "moderate": "Moderate traffic",
+      "busy": "Busy"
+    },
     "loadingWorkload": "Checking current order activity…",
     "staleWorkload": "Showing the last available workload; the latest refresh failed.",
     "unavailable": "Live workload is temporarily unavailable.",
@@ -71,10 +97,10 @@
     },
     "preparingOrders": "{{count}} paid orders need preparation",
     "pickupOrders": "{{count}} orders are ready for collection",
-    "waitRange": "Estimated kitchen wait: {{min}}–{{max}} min",
+    "waitRange": "{{min}}–{{max}} min",
     "queueUnavailableForEstimate": "Live waiting time is unavailable; suggestions use configured dish preparation times only.",
     "historicalAverage": "Recent completed orders averaged {{minutes}} min of preparation",
-    "waitUnavailable": "Wait estimate unavailable until this canteen configures prep data",
+    "waitUnavailable": "Not available",
     "digitalActivityOnly": "Based on digital orders, not physical crowd size.",
     "title": "Plan your break",
     "subtitle": "Suggestions use current menu prices, configured dish times and live order workload.",
@@ -92,6 +118,7 @@
     "clearTimeFilter": "Clear time filter",
     "estimateRange": "Estimated {{min}}–{{max}} min",
     "basePrepEstimate": "Dish preparation estimate: {{minutes}} min; live waiting time not included",
+    "demoPrepEstimate": "Demo preparation estimate",
     "budgetTitle": "Budget suggestions",
     "budgetItemsTitle": "Available items within your item budget",
     "budgetCombinationsTitle": "Two-item combinations within remaining cart budget",
@@ -105,6 +132,7 @@
     "addCombo": "Add selection"
   },
   "polls": {
+    "voteError": "Your vote could not be saved. Try again.",
     "title": "Help shape the future menu",
     "description": "Share your preference for a possible future dish. Results are anonymous in the app and do not promise a menu change.",
     "loadError": "Food polls are temporarily unavailable.",

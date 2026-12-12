@@ -550,14 +550,14 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <label className="block w-full max-w-xs text-sm font-medium text-stone-800">
             {t('menu:items.prepCapacityLabel')}
-            <input type="number" min="1" max="600" value={prepCapacity} onChange={(event) => setPrepCapacity(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />
+            <input id="shop-prep-capacity" name="prepCapacity" type="number" min="1" max="600" value={prepCapacity} onChange={(event) => setPrepCapacity(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />
           </label>
           {canEdit && <button type="button" disabled={capacitySaving} onClick={saveCapacity} className="min-h-11 rounded-lg bg-emerald-800 px-4 font-semibold text-white hover:bg-emerald-900 disabled:opacity-60">{capacitySaving ? t('common:saving') : t('menu:items.prepCapacitySave')}</button>}
         </div>
         <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-stone-100 pt-4">
           <label className="block w-full max-w-xs text-sm font-medium text-stone-800">
             {t('menu:items.prepConcurrencyLabel')}
-            <input type="number" min="1" max="20" value={prepConcurrency} onChange={(event) => setPrepConcurrency(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />
+            <input id="shop-prep-concurrency" name="prepConcurrency" type="number" min="1" max="20" value={prepConcurrency} onChange={(event) => setPrepConcurrency(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" />
             <span className="mt-1 block text-xs leading-5 text-stone-600">{t('menu:items.prepConcurrencyHelp')}</span>
           </label>
           {canEdit && <button type="button" disabled={capacitySaving} onClick={saveConcurrency} className="min-h-11 rounded-lg border border-emerald-800 px-4 font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-60">{capacitySaving ? t('common:saving') : t('menu:items.prepConcurrencySave')}</button>}
@@ -669,6 +669,7 @@ function MenuItemsTab({ shopId, categories, items, canEdit, lang, t, onFeedback,
                 type="number"
                 min="1"
                 max="120"
+                name="estimatedPrepMinutes"
                 value={form.estimatedPrepMinutes}
                 onChange={(e) => setForm({ ...form, estimatedPrepMinutes: e.target.value })}
                 className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 text-base"
@@ -1153,19 +1154,19 @@ export function FoodPollsTab({ shopId, canEdit, lang, t, onFeedback }) {
       {canEdit && <form onSubmit={submitPoll} className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
         <div><h3 className="text-lg font-bold text-stone-950">{t('menu:polls.createTitle')}</h3><p className="mt-1 text-sm leading-5 text-stone-600">{t('menu:polls.createHelp')}</p></div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.questionEn')}<input required maxLength={160} value={questionEn} onChange={(event) => setQuestionEn(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
-          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.questionHi')}<input required maxLength={160} value={questionHi} onChange={(event) => setQuestionHi(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.questionEn')}<input name="questionEn" required maxLength={160} value={questionEn} onChange={(event) => setQuestionEn(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.questionHi')}<input name="questionHi" required maxLength={160} value={questionHi} onChange={(event) => setQuestionHi(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
         </div>
         <div className="space-y-3">
           {options.map((option, index) => <div key={index} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-            <label className="text-sm font-medium text-stone-800">{t('menu:polls.optionEn', { number: index + 1 })}<input required maxLength={80} value={option.nameEn} onChange={(event) => setOptions((previous) => previous.map((row, rowIndex) => rowIndex === index ? { ...row, nameEn: event.target.value } : row))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
-            <label className="text-sm font-medium text-stone-800">{t('menu:polls.optionHi', { number: index + 1 })}<input required maxLength={80} value={option.nameHi} onChange={(event) => setOptions((previous) => previous.map((row, rowIndex) => rowIndex === index ? { ...row, nameHi: event.target.value } : row))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+            <label className="text-sm font-medium text-stone-800">{t('menu:polls.optionEn', { number: index + 1 })}<input name={`option-${index}-en`} required maxLength={80} value={option.nameEn} onChange={(event) => setOptions((previous) => previous.map((row, rowIndex) => rowIndex === index ? { ...row, nameEn: event.target.value } : row))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+            <label className="text-sm font-medium text-stone-800">{t('menu:polls.optionHi', { number: index + 1 })}<input name={`option-${index}-hi`} required maxLength={80} value={option.nameHi} onChange={(event) => setOptions((previous) => previous.map((row, rowIndex) => rowIndex === index ? { ...row, nameHi: event.target.value } : row))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
             {options.length > 2 && <button type="button" onClick={() => setOptions((previous) => previous.filter((_, rowIndex) => rowIndex !== index))} className="min-h-11 self-end rounded-lg border border-stone-300 px-3 text-sm font-semibold text-stone-700">{t('menu:polls.removeOption')}</button>}
           </div>)}
           {options.length < 6 && <button type="button" onClick={() => setOptions((previous) => [...previous, emptyPollOption()])} className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm font-semibold text-stone-800">{t('menu:polls.addOption')}</button>}
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.closesAt')}<input required type="datetime-local" value={closesAt} onChange={(event) => setClosesAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
+          <label className="text-sm font-semibold text-stone-800">{t('menu:polls.closesAt')}<input name="closesAt" required type="datetime-local" value={closesAt} onChange={(event) => setClosesAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 text-base" /></label>
           <button type="submit" disabled={saving} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white disabled:opacity-60">{saving ? t('common:saving') : t('menu:polls.publish')}</button>
         </div>
       </form>}

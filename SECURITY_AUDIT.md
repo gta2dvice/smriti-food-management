@@ -256,3 +256,36 @@ ORDER BY o.student_id, o.placed_at, o.id, r.id;
 - Supabase integration suite: **4 skipped** because isolated target credentials/acknowledgement were unavailable. No PostgreSQL migration was applied or trialed, and no live grants, Edge Function runtime, webhook delivery, email, role boundaries or pickup race were verified.
 - Root and frontend npm audits reported **0 vulnerabilities** in their lockfile scopes after registry access was available. The root has a lockfile with no package dependencies. The frontend audit includes development and production dependencies. A separate npm registry lookup for the exact Edge import @supabase/supabase-js@2.49.1 returned no direct advisories. The resolved esm.sh transitive graph and deployed Deno runtime remain unaudited. Capture and scan the deployment graph in staging.
 - No deployment, remote data modification, cancellation, deletion, or credential change was performed.
+
+## 10. Checkout recovery implementation addendum — 2026-12-11
+
+This section supersedes the earlier checkout/SaveFood implementation status above. The prior nine-migration rehearsal was reported in the previous session; it was not independently repeated here. The newly added `202612110002_checkout_payment_fulfillment_recovery.sql` has **not** been applied or rehearsed, so release remains **HOLD** until the staging checks below pass.
+
+### Local remediation
+
+- Expired local reservation time alone no longer cancels a pending-payment order. The cleanup RPC skips `PENDING_PAYMENT`; only the Cashfree recovery path can cancel after validating the exact provider order ID, amount, currency, terminal order status, and that every returned attempt is failed/user-dropped or absent. A pending, successful, unknown, mismatched, or termination-requested result keeps the unique active checkout slot.
+- Payment creation stores the local payment mapping before calling Cashfree and requests the matching provider expiry. An uncertain create response leaves a recoverable mapping/slot instead of freeing inventory while a provider order may exist.
+- Verified payment success checks the provider payment ID, order mapping, exact integer amount, INR currency, and complete allocation before marking the order paid. Regular and SaveFood stock reacquisition is transactional; insufficient, partial, expired, or inconsistent allocation does not enter the kitchen queue and creates one durable refund-eligible record.
+- Refund claims are serialized with a lease and provider-attempt history. A timed-out call looks up the same provider idempotency key before any POST; only a verified failure can create a later retry key. Refund status updates are monotonic and reconciled counters now require successful RPC results.
+- `get_public_surplus_offers()` is now stable/read-only and returns an availability flag instead of raw offer quantity. Existing checkout remains the stock authority.
+- Correction to the earlier audit summary: pickup ticket email delivery has since been implemented. Reconciliation still invokes the existing queued ticket-email worker; this work made no live delivery test and sent no email.
+- Added a read-only SQL preflight. It conditionally checks attempt history so it can be run before or after the recovery migration.
+
+### Current local verification
+
+- `npm test`: **91 passed, 0 failed, 0 skipped**.
+- `npm run test:frontend`: **78 passed, 0 failed, 0 skipped**.
+- `npm run lint`: **passed**.
+- `npm run build`: **passed** (Vite `v6.4.6`, `213 modules transformed`; `dist/assets/index-BUC0M-Ao.js` `721.99 kB` still triggers the 500 kB chunk warning).
+- `npm audit` (root) and `npm --prefix frontend audit`: **found 0 vulnerabilities** (exit 0 on both).
+- `deno check` (`deno 2.9.9` / `typescript 6.0.3`) across all 10 Edge Function `index.ts` entrypoints (`admin-manage-staff`, `cashfree-initiate`, `cashfree-refund`, `cashfree-verify`, `cashfree-webhook`, `pickup-ticket-email`, `qr-confirm`, `qr-get-token`, `qr-verify`, `reconcile-payments`): **10 passed, 0 failed** after tightening client/RPC/JSDoc typing in `_shared/auth.ts`, `_shared/http.mjs`, `_shared/qr.mjs`, `_shared/cashfree.mjs`, `_shared/cashfreeRecovery.mjs`, `admin-manage-staff/validation.mjs`, `cashfree-refund/index.ts`, and `qr-get-token/index.ts`. Static type checking only; Edge runtime behavior against live Supabase/Cashfree remains unverified locally.
+- `npm run test:rls`: **4 skipped, 0 passed, 0 failed** (`tests/rls-integration.test.mjs`, `module4-menu-integration.test.mjs`, `module5-orders-integration.test.mjs`, `module6-qr-integration.test.mjs`), because no isolated local or staging Supabase credentials/environment are running.
+- Local isolated Supabase / PostgreSQL rehearsal **did not run**: while `Docker 29.10.1` CLI and `Supabase CLI 3.6.0` (`npx supabase`) are accessible, `com.docker.service` is stopped and `wsl --status` reports WSL2 cannot start because hardware virtualization is disabled in firmware (`VirtualizationFirmwareEnabled: False` / `SecondLevelAddressTranslationExtensions: False`), with no local PostgreSQL installation available. Consequently, the pending migration sequence (including `202612110002_checkout_payment_fulfillment_recovery.sql`), `payment_release_readiness.sql`, remote ledger/grant checks, and live DB tests for expired checkout recovery, late payments, SaveFood/inventory allocation, refund idempotency, and concurrent QR redemption remain **untested**.
+- No payment, refund, email, production/linked-dev mutation (`mhschrwrpeoagvllmkot`), deploy, or push was performed.
+
+### Remaining release blockers
+
+1. Start an isolated PostgreSQL / Supabase environment (either enable firmware virtualization `VT-x` + Windows Virtual Machine Platform/WSL2 + Docker Desktop for `npx supabase start`, or provision an isolated staging Supabase project) and rehearse the complete pending migration sequence, including `202612110002_checkout_payment_fulfillment_recovery.sql`, from the confirmed baseline.
+2. Run `supabase/preflight/payment_release_readiness.sql` (`READ ONLY`) against the actual target, resolve any duplicate or inconsistent ledger/allocation rows through the approved operational workflow, and verify the remote migration ledger and grants.
+3. Run `npm run test:rls` and live database/Edge Function verification for expired checkout recovery, late-payment reconciliation, SaveFood/inventory allocation, refund idempotency, and concurrent QR redemption against the isolated local or staging environment using Cashfree sandbox or deterministic provider mocks.
+4. Verify provider refund lookup behavior, secrets, webhook configuration, scheduler authentication, and email settings in the intended staging project. No production promotion is authorized until blockers 1–4 pass.

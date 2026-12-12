@@ -296,8 +296,11 @@ export async function fetchPublicFoodPolls() {
   publicFoodPollRequest = (async () => {
     try {
       const { data, error } = await supabase.rpc('get_public_food_polls');
-      return { data: Array.isArray(data) ? data : [], error };
+      if (error) throw error;
+      if (!Array.isArray(data)) throw new Error('Unexpected public poll response.');
+      return { data, error: null };
     } catch (error) {
+      console.warn('[public-food-polls] RPC failed', { code: error?.code || 'UNKNOWN' });
       return { data: [], error };
     }
   })();

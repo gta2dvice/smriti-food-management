@@ -3,10 +3,57 @@ function validPrice(item) {
   return Number.isInteger(price) && price >= 0;
 }
 
+const DEMO_PREPARATION_MINUTES = new Map([
+  ['bottled water', 0],
+  ['samosa', 2],
+  ['tea', 3],
+  ['coffee', 4],
+  ['cold coffee', 5],
+  ['veg sandwich', 6],
+  ['cheese sandwich', 7],
+  ['maggi', 8],
+  ['french fries', 8],
+  ['veg momos', 10],
+  ['veg burger', 10],
+  ['masala dosa', 12],
+  ['thali', 15],
+  ['chole bhature', 18]
+]);
+
+export const DEMO_WORKLOAD_SCENARIOS = {
+  low: {
+    workload_level: 'LESS_BUSY', prep_order_count: 1, pickup_order_count: 1,
+    wait_min_minutes: 3, wait_max_minutes: 5, estimate_available: true
+  },
+  moderate: {
+    workload_level: 'MODERATE', prep_order_count: 5, pickup_order_count: 3,
+    wait_min_minutes: 8, wait_max_minutes: 12, estimate_available: true
+  },
+  busy: {
+    workload_level: 'VERY_BUSY', prep_order_count: 14, pickup_order_count: 4,
+    wait_min_minutes: 15, wait_max_minutes: 25, estimate_available: true
+  }
+};
+
+export function getDemoPreparationMinutes(item) {
+  const name = String(item?.name_en || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return DEMO_PREPARATION_MINUTES.get(name) ?? null;
+}
+
+export function withDemoPreparationTime(item, enabled) {
+  const configured = item?.estimated_prep_minutes;
+  if (!enabled || (configured !== null && configured !== undefined && configured !== ''
+    && Number.isFinite(Number(configured)) && Number(configured) >= 0)) return item;
+  const estimate = getDemoPreparationMinutes(item);
+  return estimate == null ? item : { ...item, estimated_prep_minutes: estimate, demo_prep_estimate: true };
+}
+
 export function getPreparationEstimate(item, workload = null) {
+  const configured = item?.estimated_prep_minutes;
+  if (configured === null || configured === undefined || configured === '') return null;
   const base = Number(item?.estimated_prep_minutes);
-  if (!Number.isFinite(base) || base <= 0) return null;
-  if (!workload || workload.estimate_available !== true) {
+  if (!Number.isFinite(base) || base < 0) return null;
+  if (workload?.estimate_available !== true || workload.wait_min_minutes == null || workload.wait_max_minutes == null) {
     return { min: Math.ceil(base), max: Math.ceil(base), queueUnavailable: true };
   }
   const queueMin = Number(workload?.wait_min_minutes);
@@ -15,8 +62,8 @@ export function getPreparationEstimate(item, workload = null) {
     return { min: Math.ceil(base), max: Math.ceil(base), queueUnavailable: true };
   }
   return {
-    min: Math.max(1, Math.ceil(base + queueMin)),
-    max: Math.max(1, Math.ceil(base + queueMax)),
+    min: Math.max(0, Math.ceil(base + queueMin)),
+    max: Math.max(0, Math.ceil(base + queueMax)),
     queueUnavailable: false
   };
 }

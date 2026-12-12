@@ -131,3 +131,11 @@ No deployment was performed.
 - `git diff --check`: passed (Git only reports the repository's LF-to-CRLF normalization notices).
 - Public workload RPC: attempted with configured anon credentials; blocked by DNS resolution before the request reached Supabase. No credentials were printed or logged.
 - Visual/responsive/browser interaction checks: not verified in this environment.
+
+## 2026-12-11 verification addendum
+
+The following replaces the older test counts above for the current worktree. `npm test` passed **91/91** and `npm run test:frontend` passed **78/78**. Both suites still cover the current QuickBreak and Budget Mode behavior, food poll access, student recommendation logic, language parity, payment return/order handling, staff role separation, and shopkeeper operations. `npm run lint` passed. The current production build passed with Vite 6.4.6 and 213 modules; its shared JavaScript entry is **721.99 kB (208.95 kB gzip)** and continues to exceed Vite’s 500 kB warning threshold. The QR scanner remains its own route chunk.
+
+The current security/recovery patch does not alter the existing menu image optimization, QuickBreak, Budget Mode, food poll, low-stock UI, or pickup-email sender. Static tests continue to cover campus intelligence and paid-order handling. No live email send or real-time browser/responsive check was run. `npm run test:rls` completed with all **4 live integration tests skipped** because isolated Supabase credentials and explicit target acknowledgement were not configured.
+
+The payment recovery migration and provider behavior still need an isolated PostgreSQL/Supabase rehearsal and Cashfree sandbox verification. The local environment could not run `psql`, Supabase CLI or Deno; no new migration was applied. See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) and [DEPLOYMENT_CHECKLIST.md](DEPLOYMENT_CHECKLIST.md) for the release hold and reviewed PowerShell commands. No deployment or push was performed.

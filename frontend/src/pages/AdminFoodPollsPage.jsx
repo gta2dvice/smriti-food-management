@@ -46,7 +46,7 @@ export default function AdminFoodPollsPage() {
 
         <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
           <label className="block max-w-md text-sm font-semibold text-stone-800">{t('menu:polls.chooseCanteen')}
-            <select value={shopId} onChange={(event) => setShopId(event.target.value)} disabled={loading || shops.length === 0} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 text-base">
+            <select id="admin-poll-shop" name="shopId" value={shopId} onChange={(event) => setShopId(event.target.value)} disabled={loading || shops.length === 0} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 text-base">
               {shops.map((shop) => <option key={shop.id} value={shop.id}>{getLocalizedText(shop, 'name_en', 'name_hi', i18n.language)}</option>)}
             </select>
           </label>

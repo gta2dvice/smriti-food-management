@@ -16,6 +16,9 @@ const LOCAL_CHECKOUT_ORIGINS = new Set([
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/**
+ * @param {{ cashfreeMode?: string, requestUrl?: string | null, configuredUrl?: string | null }} [opts]
+ */
 export function resolveCashfreeReturnOrigin({ cashfreeMode = 'sandbox', requestUrl, configuredUrl } = {}) {
   if (String(cashfreeMode).toLowerCase() === 'sandbox' && LOCAL_CHECKOUT_ORIGINS.has(requestUrl)) {
     return requestUrl;
@@ -50,6 +53,33 @@ export function cashfreeAmountToPaise(amount) {
   const num = Number(amount);
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.round(num * 100);
+}
+
+/** Validate payment facts returned by Cashfree, without local-value defaults. */
+export function validateCashfreePayment({ payment, expectedProviderOrderId, providerOrderId } = {}) {
+  if (!payment || typeof payment !== 'object') return { ok: false, reason: 'MISSING_PAYMENT' };
+  const paymentId = String(payment.cf_payment_id ?? '').trim();
+  const resolvedOrderId = String(providerOrderId ?? payment.order_id ?? '').trim();
+  const expectedOrderId = String(expectedProviderOrderId ?? '').trim();
+  const amountPaise = cashfreeAmountToPaise(payment.payment_amount);
+  const currency = String(payment.payment_currency ?? '').trim().toUpperCase();
+  if (!paymentId) return { ok: false, reason: 'MISSING_PAYMENT_ID' };
+  if (!expectedOrderId || !resolvedOrderId || resolvedOrderId !== expectedOrderId) {
+    return { ok: false, reason: 'PROVIDER_ORDER_MISMATCH' };
+  }
+  if (amountPaise === null || amountPaise <= 0) return { ok: false, reason: 'MISSING_PAYMENT_AMOUNT' };
+  if (currency !== 'INR') return { ok: false, reason: 'MISSING_OR_INVALID_CURRENCY' };
+  return { ok: true, paymentId, providerOrderId: resolvedOrderId, amountPaise, currency };
+}
+
+export function classifyCashfreeAttempts(payments) {
+  if (!Array.isArray(payments)) return 'UNKNOWN';
+  if (payments.some((entry) => String(entry?.payment_status || '').toUpperCase() === 'SUCCESS')) return 'SUCCESS';
+  if (payments.some((entry) => String(entry?.payment_status || '').toUpperCase() === 'PENDING')) return 'PENDING';
+  if (payments.every((entry) => ['FAILED', 'USER_DROPPED'].includes(String(entry?.payment_status || '').toUpperCase()))) {
+    return payments.length ? 'FAILED' : 'NO_ATTEMPTS';
+  }
+  return 'UNKNOWN';
 }
 
 function timingSafeEqualBytes(a, b) {
@@ -138,11 +168,11 @@ export function parseCashfreeWebhookPayload(payload) {
     const providerOrderId = String(order.order_id || '').trim();
     const providerPaymentId = payment.cf_payment_id ? String(payment.cf_payment_id).trim() : '';
     const cfStatus = String(payment.payment_status || '').toUpperCase();
-    const amountPaise = cashfreeAmountToPaise(payment.payment_amount ?? order.order_amount);
-    const currency = String(payment.payment_currency || order.order_currency || '').toUpperCase();
+    const amountPaise = cashfreeAmountToPaise(payment.payment_amount);
+    const currency = String(payment.payment_currency || '').trim().toUpperCase();
 
-    if (!providerOrderId || amountPaise === null) {
-      return { ok: false, reason: 'MISSING_ORDER_OR_AMOUNT' };
+    if (!providerOrderId || !providerPaymentId) {
+      return { ok: false, reason: 'MISSING_PROVIDER_PAYMENT_IDENTITY' };
     }
 
     let outcome = 'PENDING';
@@ -156,8 +186,11 @@ export function parseCashfreeWebhookPayload(payload) {
     ) {
       outcome = 'FAILED';
     }
+    if (outcome === 'SUCCESS' && (amountPaise === null || amountPaise <= 0 || currency !== 'INR')) {
+      return { ok: false, reason: 'MISSING_PROVIDER_PAYMENT_FACTS' };
+    }
 
-    const eventKey = `${providerOrderId}:${eventType}:${providerPaymentId || cfStatus}`;
+    const eventKey = `${providerOrderId}:${eventType}:${providerPaymentId}`;
     return {
       ok: true,
       kind: 'PAYMENT',
@@ -180,10 +213,12 @@ export function parseCashfreeWebhookPayload(payload) {
     if (!refundIdempotencyKey) {
       return { ok: false, reason: 'MISSING_REFUND_ID' };
     }
-
     let mappedStatus = 'PROCESSING';
     if (cfRefundStatus === 'SUCCESS') mappedStatus = 'SUCCESS';
     else if (cfRefundStatus === 'CANCELLED' || cfRefundStatus === 'FAILED') mappedStatus = 'FAILED';
+    if (!providerRefundId && mappedStatus !== 'FAILED') {
+      return { ok: false, reason: 'MISSING_PROVIDER_REFUND_ID' };
+    }
 
     return {
       ok: true,
