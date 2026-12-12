@@ -42,7 +42,7 @@ test('live queue displays only paid active orders and uses existing secure state
   assert.match(operations, /to_status === 'NEW'/);
   assert.match(orderService, /\.eq\('payment_status', 'PAID'\)[\s\S]*?\.in\('status', \['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'\]\)/);
   assert.match(orderService, /\.range\(offset, offset \+ pageSize - 1\)/);
-  assert.match(liveDashboard, /getActivePaidOrders\(displayedOrders\)/);
+  assert.match(liveDashboard, /getActivePaidOrders\(recentOrders\)/);
   assert.equal((liveDashboard.match(/runAction\(order\.id, \(\) => acceptOrder\(order\.id\)\)/g) || []).length, 1);
   assert.doesNotMatch(liveDashboard, /acceptAndStart|acceptThenStartPreparing/);
   assert.match(liveDashboard, /createOrderActionGuard\(\)/);

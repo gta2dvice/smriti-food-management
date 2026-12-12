@@ -209,3 +209,9 @@ export function isPreparationOverdue(order, now = Date.now(), estimateMinutes = 
   if (order?.status !== 'PREPARING' || !Number.isFinite(preparingAt)) return false;
   return Math.max(0, Math.floor((now - preparingAt) / 60_000)) >= estimateMinutes;
 }
+
+export const DASHBOARD_ORDER_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function getDashboardOrderExpiry(order) {
+  return Date.parse(order.placed_at) + DASHBOARD_ORDER_WINDOW_MS;
+}
