@@ -116,7 +116,7 @@ export default function AccountHomePage() {
             </button>
             <button
               type="button"
-              onClick={signOut}
+              onClick={() => signOut()}
               className="min-h-11 rounded-lg border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50"
             >
               {t('common:signOut')}

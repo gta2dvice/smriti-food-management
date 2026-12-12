@@ -67,7 +67,7 @@ export default function ProtectedRoute({
           <div className="mt-5 flex flex-wrap gap-3">
             {profile?.role !== ROLES.STUDENT && <button
               type="button"
-              onClick={signOut}
+              onClick={() => signOut()}
               className="min-h-11 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
             >
               {t('common:signOut')}

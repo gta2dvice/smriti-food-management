@@ -123,9 +123,9 @@ export default function App() {
               <Route path="/shopkeeper" element={<ShopkeeperEntry />}>
                 <Route index element={<ShopkeeperDashboardHome />} />
                 <Route path="orders/new" element={<Navigate to="/shopkeeper?status=NEW" replace />} />
-                <Route path="orders/preparing" element={<Navigate to="/shopkeeper?status=PREPARING" replace />} />
-                <Route path="orders/ready" element={<Navigate to="/shopkeeper?status=READY" replace />} />
-                <Route path="orders/completed" element={<ShopkeeperOrdersTab statusKey="completed" />} />
+                <Route path="orders/preparing" element={<Navigate to="/shopkeeper" replace />} />
+                <Route path="orders/ready" element={<Navigate to="/shopkeeper" replace />} />
+                <Route path="orders/completed" element={<ShopkeeperOrdersTab />} />
                 <Route path="scan" element={
                   <ProtectedRoute allowedRoles={[ROLES.SHOPKEEPER]} requireAuthorizedStaff>
                     <ShopkeeperQrScanPage />

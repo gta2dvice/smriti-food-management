@@ -8,6 +8,7 @@ export const ROLES = Object.freeze({
 export const STAFF_ROLES = new Set([ROLES.SHOPKEEPER, ROLES.KITCHEN_STAFF]);
 
 const PORTAL_ACCESS_RULES = Object.freeze({
+  student: { allowedRoles: [ROLES.STUDENT] },
   admin: { allowedRoles: [ROLES.SUPER_ADMIN] },
   shopkeeper: {
     allowedRoles: [ROLES.SHOPKEEPER, ROLES.KITCHEN_STAFF],
@@ -123,6 +124,9 @@ const AUTH_ERROR_MESSAGES = Object.freeze({
     reauth_required: 'For security, verify your identity before continuing.',
     reauth_invalid: 'The verification code is invalid or expired. Request a new code and try again.',
     inactive: 'Your account has been deactivated. Contact the administrator.',
+    profile_failed: 'We could not load your account profile. Please try again or contact support.',
+    profile_access_failed: 'The sign-in service could not read your account profile. Please contact support.',
+    session_unavailable: 'Your sign-in session is unavailable or has changed. Please sign in again.',
     not_configured: 'The sign-in service is not configured yet. Please contact support.',
     default: 'Authentication failed. Please try again.'
   },
@@ -139,6 +143,9 @@ const AUTH_ERROR_MESSAGES = Object.freeze({
     reauth_required: 'सुरक्षा के लिए आगे बढ़ने से पहले अपनी पहचान सत्यापित करें।',
     reauth_invalid: 'सत्यापन कोड अमान्य है या इसकी अवधि समाप्त हो गई है। नया कोड मंगाकर फिर प्रयास करें।',
     inactive: 'आपका खाता निष्क्रिय कर दिया गया है। व्यवस्थापक से संपर्क करें।',
+    profile_failed: 'आपकी प्रोफ़ाइल लोड नहीं हो सकी। फिर से प्रयास करें या सहायता से संपर्क करें।',
+    profile_access_failed: 'साइन-इन सेवा आपकी प्रोफ़ाइल नहीं पढ़ सकी। कृपया सहायता से संपर्क करें।',
+    session_unavailable: 'आपका सत्र उपलब्ध नहीं है या बदल गया है। कृपया फिर से साइन इन करें।',
     not_configured: 'साइन-इन सेवा अभी उपलब्ध नहीं है। कृपया सहायता से संपर्क करें।',
     default: 'प्रमाणीकरण विफल रहा। कृपया फिर से प्रयास करें।'
   }
@@ -152,6 +159,11 @@ export function getAuthErrorKind(error) {
   const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status);
   const raw = `${code} ${message}`;
 
+  if (code === 'profile_load_failed') return 'profile_failed';
+  if (code === 'profile_access_failed') return 'profile_access_failed';
+  if (['session_unavailable', 'session_changed', 'session_not_found', 'session_expired', 'refresh_token_not_found', 'refresh_token_already_used'].includes(code)) {
+    return 'session_unavailable';
+  }
   // Supabase's HTTP status is authoritative: ordinary invalid-password responses are not 429s.
   if (status === 429 || [
     'over_request_rate_limit',

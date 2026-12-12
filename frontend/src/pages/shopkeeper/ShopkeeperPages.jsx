@@ -1,3 +1,5 @@
+import PreparationCountdown from '../../components/common/PreparationCountdown.jsx';
+import { canCollectOrder } from '../../lib/preparation.js';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -17,8 +19,7 @@ import {
   mergeOrdersWithRecovery,
   retainFocusedOrderPosition,
   reconcileRecoveryOrders,
-  sortOperationalOrders,
-  splitOrdersByBusinessDate
+  sortOperationalOrders
 } from '../../lib/shopkeeperOperations.js';
 import { formatOrderBusinessDate } from '../../lib/shopkeeperOperations.js';
 import { formatOrderToken, isPreviousTokenBusinessDate } from '../../lib/orderToken.js';
@@ -28,8 +29,6 @@ import {
   fetchDailySummary,
   fetchShopRatingSummary,
   initiateOrderRefund,
-  markOrderPreparing,
-  markOrderReady,
   rejectOrder
 } from '../../services/orderService.js';
 
@@ -42,7 +41,7 @@ export function ShopkeeperDashboardHome() {
   const { profile } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedFilter = searchParams.get('status');
-  const filter = ['NEW', 'PREPARING', 'READY'].includes(requestedFilter) ? requestedFilter : 'ALL';
+  const filter = requestedFilter === 'NEW' ? requestedFilter : 'ALL';
   const [busyIds, setBusyIds] = useState(() => new Set());
   const actionGuardRef = useRef(createOrderActionGuard());
   const [recoveryOrders, setRecoveryOrders] = useState({});
@@ -53,11 +52,9 @@ export function ShopkeeperDashboardHome() {
   const [clock, setClock] = useState(Date.now());
   const [ratingSummary, setRatingSummary] = useState(null);
   const [ratingLoadError, setRatingLoadError] = useState(false);
-  const [showOlderOrders, setShowOlderOrders] = useState(false);
   const [showTraining, setShowTraining] = useState(false);
   const [focusedOrderId, setFocusedOrderId] = useState(null);
-  const todayOrderIdsRef = useRef([]);
-  const olderOrderIdsRef = useRef([]);
+  const visibleOrderIdsRef = useRef([]);
   const lang = i18n.language;
 
   useEffect(() => {
@@ -91,28 +88,14 @@ export function ShopkeeperDashboardHome() {
 
   const displayedOrders = useMemo(() => mergeOrdersWithRecovery(orders, recoveryOrders), [orders, recoveryOrders]);
   const activeOrders = useMemo(() => getActivePaidOrders(displayedOrders), [displayedOrders]);
-  const { today: todayOrders, older: olderOrders } = useMemo(
-    () => splitOrdersByBusinessDate(activeOrders, getIndiaBusinessDate(clock)),
-    [activeOrders, clock]
-  );
   const visibleOrders = useMemo(() => {
-    const sorted = sortOperationalOrders(getActivePaidOrders(todayOrders, filter));
-    const ordered = retainFocusedOrderPosition(sorted, todayOrderIdsRef.current, focusedOrderId);
-    todayOrderIdsRef.current = ordered.map((order) => order.id);
+    const sorted = sortOperationalOrders(getActivePaidOrders(activeOrders, filter));
+    const ordered = retainFocusedOrderPosition(sorted, visibleOrderIdsRef.current, focusedOrderId);
+    visibleOrderIdsRef.current = ordered.map((order) => order.id);
     return ordered;
-  }, [filter, focusedOrderId, todayOrders]);
-  const visibleOlderOrders = useMemo(() => {
-    const sorted = sortOperationalOrders(getActivePaidOrders(olderOrders, filter));
-    const ordered = retainFocusedOrderPosition(sorted, olderOrderIdsRef.current, focusedOrderId);
-    olderOrderIdsRef.current = ordered.map((order) => order.id);
-    return ordered;
-  }, [filter, focusedOrderId, olderOrders]);
+  }, [activeOrders, filter, focusedOrderId]);
   const kitchenPrepSummary = useMemo(() => getKitchenPrepSummary(activeOrders, lang), [activeOrders, lang]);
-  const counts = useMemo(() => ({
-    NEW: todayOrders.filter((order) => order.status === 'NEW').length,
-    PREPARING: todayOrders.filter((order) => order.status === 'ACCEPTED' || order.status === 'PREPARING').length,
-    READY: todayOrders.filter((order) => order.status === 'READY_FOR_PICKUP').length
-  }), [todayOrders]);
+  const newOrderCount = activeOrders.filter((order) => order.status === 'NEW').length;
   const refundOrders = useMemo(() => orders.filter((order) => order.payment_status === 'REFUND_ELIGIBLE'), [orders]);
 
   function selectFilter(nextFilter) {
@@ -212,7 +195,7 @@ export function ShopkeeperDashboardHome() {
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-stone-950">{t('shopkeeper:dashboard.todayOrders')}</h1>
+          <h1 className="text-2xl font-bold text-stone-950">{t('shopkeeper:dashboard.activeOrders')}</h1>
           <p className="mt-1 text-sm leading-6 text-stone-600">{getLocalizedText(activeAssignment?.shops, 'name_en', 'name_hi', lang) || t('shopkeeper:dashboard.noAssignedShop')}</p>
         </div>
         <Link to="/shopkeeper/scan" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-emerald-800 px-5 py-3 text-base font-bold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2">
@@ -229,16 +212,13 @@ export function ShopkeeperDashboardHome() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <QueueFilter label={t('shopkeeper:dashboard.todayTotal')} value={loadingOrders ? '…' : formatNumber(todayOrders.length, lang)} active={filter === 'ALL'} onClick={() => selectFilter('ALL')} />
-        <QueueFilter label={t('shopkeeper:dashboard.newCount')} value={loadingOrders ? '…' : formatNumber(counts.NEW, lang)} active={filter === 'NEW'} onClick={() => selectFilter('NEW')} />
-        <QueueFilter label={t('shopkeeper:dashboard.preparingCount')} value={loadingOrders ? '…' : formatNumber(counts.PREPARING, lang)} active={filter === 'PREPARING'} onClick={() => selectFilter('PREPARING')} />
-        <QueueFilter label={t('shopkeeper:dashboard.readyCount')} value={loadingOrders ? '…' : formatNumber(counts.READY, lang)} active={filter === 'READY'} onClick={() => selectFilter('READY')} />
+        <QueueFilter label={t('shopkeeper:dashboard.activeCount')} value={loadingOrders ? '…' : formatNumber(activeOrders.length, lang)} active={filter === 'ALL'} onClick={() => selectFilter('ALL')} />
+        <QueueFilter label={t('shopkeeper:dashboard.newCount')} value={loadingOrders ? '…' : formatNumber(newOrderCount, lang)} active={filter === 'NEW'} onClick={() => selectFilter('NEW')} />
       </div>
 
       {kitchenPrepSummary.length > 0 && (
         <details className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
           <summary className="text-lg font-bold text-stone-950">{t('shopkeeper:dashboard.prepSummary')}</summary>
-          {olderOrders.some((order) => ['NEW', 'ACCEPTED', 'PREPARING'].includes(order.status)) && <p className="mt-1 text-sm text-stone-600">{t('shopkeeper:dashboard.prepSummaryIncludesOlder')}</p>}
           <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{kitchenPrepSummary.map((item) => <li key={item.key} className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2.5"><span className="break-words font-semibold text-stone-900">{item.name}</span><span className="shrink-0 rounded-md bg-white px-2.5 py-1 text-lg font-extrabold text-stone-950">{formatNumber(item.quantity, lang)}</span></li>)}</ul>
         </details>
       )}
@@ -254,13 +234,15 @@ export function ShopkeeperDashboardHome() {
         <div role="status" className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm font-medium text-red-900">{t('shopkeeper:dashboard.ordersLoadError')}</div>
       ) : visibleOrders.length === 0 ? (
         <div className="rounded-xl border border-stone-200 bg-white p-7 text-center">
-          <h2 className="text-lg font-bold text-stone-950">{filter === 'ALL' ? t('shopkeeper:dashboard.emptyToday') : filter === 'NEW' ? t('shopkeeper:dashboard.emptyNew') : filter === 'PREPARING' ? t('shopkeeper:dashboard.emptyPreparing') : t('shopkeeper:dashboard.emptyReady')}</h2>
+          <h2 className="text-lg font-bold text-stone-950">{t(filter === 'NEW' ? 'shopkeeper:dashboard.emptyNew' : 'shopkeeper:dashboard.emptyToday')}</h2>
           <p className="mt-1 text-sm leading-6 text-stone-600">{t('shopkeeper:dashboard.emptyTodayDescription')}</p>
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2" aria-live="polite" aria-relevant="additions text">
           {visibleOrders.map((order) => {
-            const overdue = isPreparationOverdue(order, clock);
+            const overdue = order.preparation_due_at && order.status === 'PREPARING'
+              ? Date.parse(order.preparation_due_at) <= clock
+              : isPreparationOverdue(order, clock);
             const statusLabel = t(`orders:status.${order.status}`);
             const elapsed = getHumanWaitTime(order, clock);
             const waitingText = elapsed.unit === 'justNow' || elapsed.unit === 'yesterday' || elapsed.unit === 'unknown'
@@ -272,6 +254,9 @@ export function ShopkeeperDashboardHome() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="break-words text-2xl font-extrabold text-stone-950">{formatOrderToken(order) || t('orders:student.tokenPending')}</h2>
+                    {isPreviousTokenBusinessDate(order, getIndiaBusinessDate(clock)) && (
+                      <span className="text-sm font-bold text-amber-800">{formatOrderBusinessDate(order, lang)}</span>
+                    )}
                     <p className="mt-1 text-sm text-stone-700">{t('shopkeeper:dashboard.arrivedAt')}: <span className="font-semibold">{formatDateTimeIST(getQueueEnteredAt(order), lang)}</span></p>
                     <p className={`mt-1 text-sm font-semibold ${overdue ? 'text-amber-900' : 'text-stone-700'}`}>
                       {t('shopkeeper:dashboard.waitingTime', { wait: waitingText })}
@@ -304,23 +289,14 @@ export function ShopkeeperDashboardHome() {
                   <span>{formatCurrencyPaise(order.total_paise, lang)}</span>
                 </div>
 
+                <PreparationCountdown order={order} />
                 <div className="mt-4 flex flex-wrap gap-3">
                   {order.status === 'NEW' && (
                     <button type="button" disabled={!isOnline || busy || !selectAuthorizedRole} onClick={() => runAction(order.id, () => acceptOrder(order.id))} className="min-h-14 flex-1 rounded-xl bg-emerald-800 px-5 py-3 text-base font-bold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
                       {busy ? t('common:saving') : t('orders:shopkeeper.acceptBtn')}
                     </button>
                   )}
-                  {order.status === 'ACCEPTED' && (
-                    <button type="button" disabled={!isOnline || busy || !selectAuthorizedRole} onClick={() => runAction(order.id, () => markOrderPreparing(order.id))} className="min-h-14 flex-1 rounded-xl bg-amber-700 px-5 py-3 text-base font-bold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50">
-                      {busy ? t('common:saving') : t('shopkeeper:actions.startPreparing')}
-                    </button>
-                  )}
-                  {order.status === 'PREPARING' && (
-                    <button type="button" disabled={!isOnline || busy || !selectAuthorizedRole} onClick={() => runAction(order.id, () => markOrderReady(order.id))} className="min-h-14 flex-1 rounded-xl bg-emerald-800 px-5 py-3 text-base font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50">
-                      {busy ? t('common:saving') : t('shopkeeper:actions.markReady')}
-                    </button>
-                  )}
-                  {order.status === 'READY_FOR_PICKUP' && (
+                  {canCollectOrder(order) && (
                     <button type="button" disabled={!isOnline} onClick={() => setScanningOrder(order)} className="min-h-14 flex-1 rounded-xl bg-stone-950 px-5 py-3 text-base font-bold text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-50">
                       {t('shopkeeper:actions.scanOrderQr')}
                     </button>
@@ -341,33 +317,6 @@ export function ShopkeeperDashboardHome() {
           })}
         </div>
       )}
-
-      {olderOrders.length > 0 && (
-        <details open={showOlderOrders} onToggle={(event) => setShowOlderOrders(event.currentTarget.open)} className="rounded-xl border border-amber-300 bg-amber-50">
-          <summary className="min-h-14 cursor-pointer list-none px-4 py-4 text-base font-bold text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
-            <span className="flex items-center justify-between gap-3">{t('shopkeeper:dashboard.olderOrders', { count: formatNumber(olderOrders.length, lang) })}<span aria-hidden="true">{showOlderOrders ? '−' : '+'}</span></span>
-          </summary>
-          <div className="grid gap-4 border-t border-amber-200 p-3 lg:grid-cols-2">
-            {visibleOlderOrders.map((order) => (
-              <article key={order.id} className="rounded-lg border border-amber-200 bg-white p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div><h3 className="text-2xl font-extrabold text-stone-950">{formatOrderToken(order) || t('orders:student.tokenPending')}<span className="ml-2 text-sm font-bold text-amber-800">· {formatOrderBusinessDate(order, lang)}</span></h3><p className="mt-1 text-sm font-semibold text-stone-700">{t(`orders:status.${order.status}`)} · {getHumanWaitLabel(order, clock, t, lang)}</p></div>
-                  <span className="rounded-full bg-emerald-100 px-3 py-1.5 text-sm font-bold text-emerald-900">{t('shopkeeper:dashboard.paymentPaid')}</span>
-                </div>
-                <ul className="mt-3 space-y-2 text-base">{(order.order_items || []).map((item) => <li key={item.id} className="flex items-center gap-2"><span className="font-extrabold text-stone-950">{formatNumber(item.quantity, lang)}×</span><span className="break-words font-semibold text-stone-800">{getLocalizedText(item, 'name_snapshot_en', 'name_snapshot_hi', lang)}</span></li>)}</ul>
-                <div className="mt-3 border-t border-stone-200 pt-3 text-base font-bold text-stone-950">{t('shopkeeper:dashboard.totalPaid')}: {formatCurrencyPaise(order.total_paise, lang)}</div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {order.status === 'NEW' && <button type="button" disabled={!isOnline || busyIds.has(order.id) || !selectAuthorizedRole} onClick={() => runAction(order.id, () => acceptOrder(order.id))} className="min-h-12 flex-1 rounded-lg bg-emerald-800 px-4 py-2.5 text-base font-bold text-white disabled:opacity-50">{busyIds.has(order.id) ? t('common:saving') : t('orders:shopkeeper.acceptBtn')}</button>}
-                  {order.status === 'ACCEPTED' && <button type="button" disabled={!isOnline || busyIds.has(order.id) || !selectAuthorizedRole} onClick={() => runAction(order.id, () => markOrderPreparing(order.id))} className="min-h-12 flex-1 rounded-lg bg-amber-700 px-4 py-2.5 text-base font-bold text-white disabled:opacity-50">{busyIds.has(order.id) ? t('common:saving') : t('shopkeeper:actions.startPreparing')}</button>}
-                  {order.status === 'PREPARING' && <button type="button" disabled={!isOnline || busyIds.has(order.id) || !selectAuthorizedRole} onClick={() => runAction(order.id, () => markOrderReady(order.id))} className="min-h-12 flex-1 rounded-lg bg-emerald-800 px-4 py-2.5 text-base font-bold text-white disabled:opacity-50">{busyIds.has(order.id) ? t('common:saving') : t('shopkeeper:actions.markReady')}</button>}
-                  {order.status === 'READY_FOR_PICKUP' && <button type="button" disabled={!isOnline} onClick={() => setScanningOrder(order)} className="min-h-12 flex-1 rounded-lg bg-stone-950 px-4 py-2.5 text-base font-bold text-white disabled:opacity-50">{t('shopkeeper:actions.scanOrderQr')}</button>}
-                </div>
-              </article>
-            ))}
-          </div>
-        </details>
-      )}
-
 
       {refundOrders.length > 0 && (
         <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
@@ -428,13 +377,6 @@ function QueueFilter({ label, value, active, onClick }) {
   );
 }
 
-function getHumanWaitLabel(order, now, t, lang) {
-  const elapsed = getHumanWaitTime(order, now);
-  return elapsed.unit === 'justNow' || elapsed.unit === 'yesterday' || elapsed.unit === 'unknown'
-    ? t(`shopkeeper:dashboard.wait.${elapsed.unit}`)
-    : t(`shopkeeper:dashboard.wait.${elapsed.unit}`, { count: formatNumber(elapsed.count, lang) });
-}
-
 function StaffTrainingGuide({ t, onDismiss }) {
   const steps = [
     ['1', t('shopkeeper:training.stepNew')],
@@ -450,7 +392,7 @@ function StaffTrainingGuide({ t, onDismiss }) {
   );
 }
 
-export function ShopkeeperOrdersTab({ statusKey }) {
+export function ShopkeeperOrdersTab() {
   const { t, i18n } = useTranslation(['shopkeeper', 'orders', 'common']);
   const { profile } = useAuth();
   const { orders = [], loadingOrders, reloadOrders } = useOutletContext();
@@ -458,29 +400,7 @@ export function ShopkeeperOrdersTab({ statusKey }) {
   const [errorMsg, setErrorMsg] = useState('');
 
   const isShopkeeper = profile?.role === ROLES.SHOPKEEPER;
-  const filteredOrders = useMemo(() => {
-    if (statusKey === 'new') return orders.filter((o) => o.status === 'NEW');
-    if (statusKey === 'preparing') {
-      return orders.filter((o) => o.status === 'ACCEPTED' || o.status === 'PREPARING');
-    }
-    if (statusKey === 'ready') return orders.filter((o) => o.status === 'READY_FOR_PICKUP');
-    if (statusKey === 'completed') return orders.filter((o) => o.status === 'COMPLETED');
-    return orders;
-  }, [orders, statusKey]);
-
-  const titles = {
-    new: t('shopkeeper:nav.newOrders'),
-    preparing: t('shopkeeper:nav.preparing'),
-    ready: t('shopkeeper:nav.ready'),
-    completed: t('shopkeeper:nav.completed')
-  };
-
-  const empties = {
-    new: t('shopkeeper:dashboard.emptyNew'),
-    preparing: t('shopkeeper:dashboard.emptyPreparing'),
-    ready: t('shopkeeper:dashboard.emptyReady'),
-    completed: t('shopkeeper:dashboard.emptyCompleted')
-  };
+  const filteredOrders = orders.filter((order) => order.status === 'COMPLETED');
 
   async function runAction(orderId, fn) {
     setErrorMsg('');
@@ -494,17 +414,10 @@ export function ShopkeeperOrdersTab({ statusKey }) {
     await reloadOrders?.();
   }
 
-  async function handleReject(order) {
-    const reason = window.prompt(t('orders:shopkeeper.rejectPrompt'));
-    if (!reason || reason.trim().length < 2) return;
-    if (!window.confirm(t('orders:shopkeeper.rejectConfirm'))) return;
-    await runAction(order.id, () => rejectOrder(order.id, reason.trim()));
-  }
-
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="text-xl font-bold text-slate-900">{titles[statusKey]}</h2>
+        <h2 className="text-xl font-bold text-slate-900">{t('shopkeeper:nav.completed')}</h2>
       </div>
 
       {errorMsg && (
@@ -519,7 +432,7 @@ export function ShopkeeperOrdersTab({ statusKey }) {
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          {empties[statusKey]}
+          {t('shopkeeper:dashboard.emptyCompleted')}
         </div>
       ) : (
         <div className="space-y-4">
@@ -576,61 +489,6 @@ export function ShopkeeperOrdersTab({ statusKey }) {
               </div>
 
               <div className="flex flex-wrap gap-3 pt-1">
-                {order.status === 'NEW' && isShopkeeper && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyId === order.id}
-                      onClick={() => runAction(order.id, () => acceptOrder(order.id))}
-                      className="min-h-14 flex-1 rounded-xl bg-emerald-700 px-5 py-3 text-base font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      {t('orders:shopkeeper.acceptBtn')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === order.id}
-                      onClick={() => handleReject(order)}
-                      className="min-h-14 rounded-xl bg-red-600 px-5 py-3 text-base font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                    >
-                      {t('orders:shopkeeper.rejectBtn')}
-                    </button>
-                  </>
-                )}
-
-                {order.status === 'ACCEPTED' && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyId === order.id}
-                      onClick={() => runAction(order.id, () => markOrderPreparing(order.id))}
-                      className="min-h-14 flex-1 rounded-xl bg-amber-600 px-5 py-3 text-base font-bold text-white hover:bg-amber-700 disabled:opacity-50"
-                    >
-                      {t('orders:shopkeeper.markPreparingBtn')}
-                    </button>
-                    {isShopkeeper && (
-                      <button
-                        type="button"
-                        disabled={busyId === order.id}
-                        onClick={() => handleReject(order)}
-                        className="min-h-14 rounded-xl border border-red-300 px-5 py-3 text-sm font-bold text-red-700 hover:bg-red-50"
-                      >
-                        {t('orders:shopkeeper.rejectBtn')}
-                      </button>
-                    )}
-                  </>
-                )}
-
-                {order.status === 'PREPARING' && (
-                  <button
-                    type="button"
-                    disabled={busyId === order.id}
-                    onClick={() => runAction(order.id, () => markOrderReady(order.id))}
-                    className="min-h-14 w-full rounded-xl bg-blue-700 px-5 py-3 text-base font-bold text-white hover:bg-blue-800 disabled:opacity-50"
-                  >
-                    {t('orders:shopkeeper.markReadyBtn')}
-                  </button>
-                )}
-
                 {order.payment_status === 'REFUND_ELIGIBLE' && isShopkeeper && (
                   <button
                     type="button"
