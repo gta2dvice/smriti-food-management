@@ -1,4 +1,9 @@
-/** Read a request body as UTF-8 while enforcing a byte limit before parsing. */
+/**
+ * Read a request body as UTF-8 while enforcing a byte limit before parsing.
+ * @param {Request} request
+ * @param {number} maxBytes
+ * @returns {Promise<{ ok: true, text: string } | { ok: false, reason: string }>}
+ */
 export async function readRequestTextLimited(request, maxBytes) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new RangeError('maxBytes must be a non-negative safe integer.');

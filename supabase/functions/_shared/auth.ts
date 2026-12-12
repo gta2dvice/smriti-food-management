@@ -1,13 +1,16 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+
+// deno-lint-ignore no-explicit-any
+export type ServiceSupabaseClient = SupabaseClient<any, 'public', any>;
 
 export interface VerifiedAdminContext {
-  adminClient: ReturnType<typeof createClient>;
+  adminClient: ServiceSupabaseClient;
   callerId: string;
 }
 
 export interface VerifiedUserContext {
-  adminClient: ReturnType<typeof createClient>;
-  userClient: ReturnType<typeof createClient>;
+  adminClient: ServiceSupabaseClient;
+  userClient: ServiceSupabaseClient;
   callerId: string;
   role: string;
 }

@@ -6,8 +6,34 @@ import {
   cashfreeAmountToPaise,
   getCashfreeBaseUrl,
   paiseToCashfreeAmount,
-  resolveCashfreeReturnOrigin
+  resolveCashfreeReturnOrigin,
+  validateCashfreePayment
 } from '../_shared/cashfree.mjs';
+import {
+  isCashfreeOrderRetryable,
+  isCashfreeOrderTerminalEvidence,
+  terminateExpiredCashfreeOrder
+} from '../_shared/cashfreeRecovery.mjs';
+
+async function applyVerifiedSuccess(adminClient: any, providerOrderId: string, order: any, attempt: any, eventPrefix: string) {
+  const verified = validateCashfreePayment({
+    payment: attempt,
+    expectedProviderOrderId: providerOrderId,
+    providerOrderId
+  });
+  if (!verified.ok) return { error: 'PROVIDER_PAYMENT_EVIDENCE_MISSING' };
+  const { data, error } = await adminClient.rpc('process_payment_event', {
+    p_provider_order_id: providerOrderId,
+    p_provider_payment_id: verified.paymentId,
+    p_event_key: `${eventPrefix}:${providerOrderId}:${verified.paymentId}`,
+    p_event_type: `${eventPrefix}_SUCCESS`,
+    p_payment_outcome: 'SUCCESS',
+    p_amount_paise: verified.amountPaise,
+    p_currency: verified.currency,
+    p_raw_payload: { order, payment: attempt }
+  });
+  return { data, error };
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
@@ -50,69 +76,62 @@ Deno.serve(async (req: Request) => {
 
       const { data: order } = await adminClient
         .from('orders')
-        .select('id, student_id, order_number, status, payment_status, total_paise')
+        .select('id, student_id, order_number, status, payment_status, total_paise, checkout_expires_at')
         .eq('id', orderId)
         .maybeSingle();
       if (!order || order.student_id !== callerId) {
         return jsonResponse({ error: 'ORDER_NOT_FOUND', message: 'Order not found.' }, 404);
       }
       if (order.status !== 'PENDING_PAYMENT' ||
-          order.payment_status !== 'FAILED') {
+          !['FAILED', 'INITIATED'].includes(order.payment_status)) {
         return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'Check this order’s payment status before retrying.' }, 409);
       }
 
       const { data: payment } = await adminClient
         .from('payments')
-        .select('provider_order_id, amount_paise, currency, status')
+        .select('id, provider_order_id, amount_paise, currency, status')
         .eq('order_id', order.id)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (!payment || payment.status !== 'FAILED' ||
+      if (!payment || !['FAILED', 'INITIATED'].includes(payment.status) ||
           payment.currency !== 'INR' || payment.amount_paise !== order.total_paise) {
         return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'Check this order’s payment status before retrying.' }, 409);
       }
 
-      const existingOrderRes = await fetch(
-        `${getCashfreeBaseUrl(cfMode)}/orders/${encodeURIComponent(payment.provider_order_id)}`,
-        {
-          headers: {
-            'x-api-version': CASHFREE_API_VERSION,
-            'x-client-id': cfClientId,
-            'x-client-secret': cfClientSecret
-          }
+      const evidence = await terminateExpiredCashfreeOrder({
+        baseUrl: getCashfreeBaseUrl(cfMode), providerOrderId: payment.provider_order_id,
+        amountPaise: payment.amount_paise, currency: payment.currency,
+        clientId: cfClientId, clientSecret: cfClientSecret,
+        checkoutExpiresAt: order.checkout_expires_at
+      });
+      if (!evidence.ok) {
+        return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'This checkout is being checked. Please return to Orders shortly.' }, 503);
+      }
+      if (isCashfreeOrderTerminalEvidence(evidence.order, evidence.attemptState)) {
+        const { data: finalized, error: finalizeError } = await adminClient.rpc('finalize_expired_cashfree_checkout', {
+          p_order_id: order.id,
+          p_provider_order_id: payment.provider_order_id,
+          p_provider_order_status: evidence.order.order_status,
+          p_provider_attempts: evidence.payments,
+          p_evidence: { order_status: evidence.order.order_status, attempts: evidence.payments }
+        });
+        if (finalizeError || !finalized?.finalized) {
+          return jsonResponse({ error: 'CHECKOUT_RECOVERY_PENDING', message: 'This checkout is still being reconciled. Please check Orders again.' }, 503);
         }
-      );
-      const existingOrder = await existingOrderRes.json().catch(() => ({}));
-      if (!existingOrderRes.ok || existingOrder?.order_status !== 'ACTIVE' ||
-          cashfreeAmountToPaise(existingOrder?.order_amount) !== payment.amount_paise ||
-          String(existingOrder?.order_currency || '').toUpperCase() !== 'INR' ||
-          !existingOrder?.payment_session_id) {
-        return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'This payment can no longer be retried. Check My Orders for its latest status.' }, 409);
+        return jsonResponse({ error: 'CHECKOUT_EXPIRED', message: 'This payment session has expired. Return to your cart to start a new checkout.' }, 409);
       }
 
-      // A Cashfree order can have multiple attempts. Never reopen checkout when
-      // any attempt is still pending or has already succeeded.
-      const providerPaymentsRes = await fetch(
-        `${getCashfreeBaseUrl(cfMode)}/orders/${encodeURIComponent(payment.provider_order_id)}/payments`,
-        {
-          headers: {
-            'x-api-version': CASHFREE_API_VERSION,
-            'x-client-id': cfClientId,
-            'x-client-secret': cfClientSecret
-          }
+      if (evidence.attemptState === 'SUCCESS') {
+        const successAttempt = evidence.payments.find((entry) => String(entry?.payment_status || '').toUpperCase() === 'SUCCESS');
+        const { data, error } = await applyVerifiedSuccess(adminClient, payment.provider_order_id, evidence.order, successAttempt, 'RETRY_VERIFY');
+        if (error || data?.rejected) {
+          return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'Payment needs support review. No new checkout was started.' }, 502);
         }
-      );
-      const providerPayments = await providerPaymentsRes.json().catch(() => null);
-      if (!providerPaymentsRes.ok || !Array.isArray(providerPayments)) {
-        return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'Check this order’s payment status before retrying.' }, 503);
+        return jsonResponse({ existing_order: true, order_id: order.id, message: 'Payment status was refreshed. Check Orders for the latest result.' }, 200);
       }
-      const providerStatuses = providerPayments.map((entry) => String(entry?.payment_status || '').toUpperCase());
-      const hasUnresolvedPayment = providerStatuses.some((status) => status === 'PENDING');
-      const hasSuccessfulPayment = providerStatuses.some((status) => status === 'SUCCESS');
-      const onlyTerminalFailures = providerStatuses.every((status) => ['FAILED', 'USER_DROPPED'].includes(status));
-      if (hasUnresolvedPayment || hasSuccessfulPayment || providerStatuses.length === 0 || !onlyTerminalFailures) {
-        return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'Check this order’s payment status before retrying.' }, 409);
+      if (!isCashfreeOrderRetryable(evidence.order, evidence.attemptState)) {
+        return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'A payment attempt is still being verified. Please check Orders again shortly.' }, 409);
       }
 
       const { error: retryErr } = await adminClient.rpc('begin_cashfree_payment_retry', {
@@ -128,7 +147,7 @@ Deno.serve(async (req: Request) => {
         order_number: order.order_number,
         total_paise: order.total_paise,
         provider_order_id: payment.provider_order_id,
-        payment_session_id: existingOrder.payment_session_id,
+        payment_session_id: evidence.order.payment_session_id,
         retry_available: false
       }, 200);
     }
@@ -139,7 +158,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: existingPendingOrder } = await adminClient
       .from('orders')
-      .select('id, status, payment_status')
+      .select('id, order_number, status, payment_status, total_paise, checkout_expires_at')
       .eq('student_id', callerId)
       .eq('status', 'PENDING_PAYMENT')
       .in('payment_status', ['UNPAID', 'INITIATED', 'PENDING', 'FAILED'])
@@ -147,11 +166,52 @@ Deno.serve(async (req: Request) => {
       .limit(1)
       .maybeSingle();
     if (existingPendingOrder) {
-      return jsonResponse({
-        existing_order: true,
-        message: 'An order is already awaiting payment confirmation.',
-        order_id: existingPendingOrder.id
-      }, 200);
+      const { data: existingPayment } = await adminClient.from('payments')
+        .select('provider_order_id, amount_paise, currency')
+        .eq('order_id', existingPendingOrder.id)
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!existingPayment) {
+        return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'An earlier checkout is being recovered. Check Orders before starting another payment.', order_id: existingPendingOrder.id }, 503);
+      }
+      const evidence = await terminateExpiredCashfreeOrder({
+        baseUrl: getCashfreeBaseUrl(cfMode), providerOrderId: existingPayment.provider_order_id,
+        amountPaise: existingPayment.amount_paise, currency: existingPayment.currency,
+        clientId: cfClientId, clientSecret: cfClientSecret,
+        checkoutExpiresAt: existingPendingOrder.checkout_expires_at
+      });
+      if (!evidence.ok) {
+        return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'An earlier payment is still being checked. Please check Orders shortly.', order_id: existingPendingOrder.id }, 503);
+      }
+      if (evidence.attemptState === 'SUCCESS') {
+        const successAttempt = evidence.payments.find((entry) => String(entry?.payment_status || '').toUpperCase() === 'SUCCESS');
+        const { data, error } = await applyVerifiedSuccess(adminClient, existingPayment.provider_order_id, evidence.order, successAttempt, 'INITIATE_VERIFY');
+        if (error || data?.rejected) {
+          return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'An earlier payment needs support review. No new checkout was started.', order_id: existingPendingOrder.id }, 502);
+        }
+        return jsonResponse({ existing_order: true, order_id: existingPendingOrder.id, message: 'An earlier payment was verified. Check Orders for its status.' }, 200);
+      }
+      if (isCashfreeOrderTerminalEvidence(evidence.order, evidence.attemptState)) {
+        const { data: finalized, error: finalizeError } = await adminClient.rpc('finalize_expired_cashfree_checkout', {
+          p_order_id: existingPendingOrder.id,
+          p_provider_order_id: existingPayment.provider_order_id,
+          p_provider_order_status: evidence.order.order_status,
+          p_provider_attempts: evidence.payments,
+          p_evidence: { order_status: evidence.order.order_status, attempts: evidence.payments }
+        });
+        if (finalizeError || !finalized?.finalized) {
+          return jsonResponse({ error: 'CHECKOUT_RECOVERY_PENDING', message: 'An earlier checkout is still being reconciled. Check Orders again shortly.', order_id: existingPendingOrder.id }, 503);
+        }
+        // The unique checkout slot was released only after terminal provider
+        // evidence. Continue with the new request below.
+      } else {
+        return jsonResponse({
+          existing_order: true,
+          message: evidence.attemptState === 'PENDING' || evidence.attemptState === 'UNKNOWN'
+            ? 'An earlier payment attempt is unresolved. Check Orders; a second payment was not started.'
+            : 'An earlier order is still payable. Continue from Orders before starting another checkout.',
+          order_id: existingPendingOrder.id
+        }, 200);
+      }
     }
 
     if (!returnOrigin) {
@@ -222,51 +282,9 @@ Deno.serve(async (req: Request) => {
         ? customer.phone.replace(/\D/g, '').slice(-10)
         : '9999999999';
 
-    // 2. Call Cashfree Create Order API (v2025-01-01)
-    const cfRes = await fetch(`${getCashfreeBaseUrl(cfMode)}/orders`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-version': CASHFREE_API_VERSION,
-        'x-client-id': cfClientId,
-        'x-client-secret': cfClientSecret
-      },
-      body: JSON.stringify({
-        order_id: providerOrderId,
-        order_amount: paiseToCashfreeAmount(order.total_paise),
-        order_currency: 'INR',
-        customer_details: {
-          customer_id: callerId,
-          customer_name: customer?.full_name || 'Student',
-          customer_email: customer?.email || undefined,
-          customer_phone: safePhone
-        },
-        order_meta: {
-          return_url: buildCashfreeReturnUrl(returnOrigin, order.id),
-          notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`
-        }
-      })
-    });
-
-    const cfJson = await cfRes.json().catch(() => ({}));
-
-    if (!cfRes.ok || !cfJson?.payment_session_id) {
-      // Failed gateway initiation must release held inventory immediately
-      await userClient.rpc('cancel_order_by_student', {
-        p_order_id: order.id,
-        p_reason: 'Payment session initiation failed'
-      });
-
-      return jsonResponse(
-        {
-          error: 'CASHFREE_INITIATE_FAILED',
-          message: 'Unable to start payment. Please try again.'
-        },
-        502
-      );
-    }
-
-    // 3. Persist INITIATED payment record and update order payment_status
+    // Persist the deterministic provider mapping before the network request.
+    // A timeout after Cashfree creates the order can then be reconciled instead
+    // of releasing stock while an unknown provider session remains payable.
     const { error: payInsertErr } = await adminClient.from('payments').insert({
       order_id: order.id,
       provider: 'CASHFREE',
@@ -275,18 +293,82 @@ Deno.serve(async (req: Request) => {
       currency: 'INR',
       status: 'INITIATED',
       idempotency_key: idempotencyKey,
-      raw_payload: cfJson
+      raw_payload: { provision_state: 'REQUEST_PENDING' }
     });
 
     if (payInsertErr) {
-      // No payment session is returned to the student, so release the order's
-      // temporary stock hold instead of leaving an unreachable checkout behind.
       await userClient.rpc('cancel_order_by_student', {
         p_order_id: order.id,
-        p_reason: 'Payment record initialization failed'
+        p_reason: 'Payment record initialization failed before provider request'
       });
       return jsonResponse({ error: 'PAYMENT_RECORD_FAILED', message: 'Unable to start payment. Please try again.' }, 500);
     }
+
+    // 2. Call Cashfree Create Order API (v2025-01-01)
+    let cfJson: any = {};
+    let createStatus = 0;
+    try {
+      const cfRes = await fetch(`${getCashfreeBaseUrl(cfMode)}/orders`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-version': CASHFREE_API_VERSION,
+          'x-client-id': cfClientId,
+          'x-client-secret': cfClientSecret
+        },
+        body: JSON.stringify({
+          order_id: providerOrderId,
+          order_amount: paiseToCashfreeAmount(order.total_paise),
+          order_currency: 'INR',
+          order_expiry_time: orderResult.reservation_expires_at,
+          customer_details: {
+            customer_id: callerId,
+            customer_name: customer?.full_name || 'Student',
+            customer_email: customer?.email || undefined,
+            customer_phone: safePhone
+          },
+          order_meta: {
+            return_url: buildCashfreeReturnUrl(returnOrigin, order.id),
+            notify_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/cashfree-webhook`
+          }
+        })
+      });
+      createStatus = cfRes.status;
+      cfJson = await cfRes.json().catch(() => ({}));
+    } catch {
+      // Network outcome is unknown: keep the unique checkout slot and stock
+      // hold, then recover the deterministic provider order on the next check.
+    }
+
+    if (!cfJson?.payment_session_id || String(cfJson.order_id ?? '') !== providerOrderId ||
+        cashfreeAmountToPaise(cfJson.order_amount) !== order.total_paise ||
+        String(cfJson.order_currency ?? '').trim().toUpperCase() !== 'INR') {
+      const evidence = await terminateExpiredCashfreeOrder({
+        baseUrl: getCashfreeBaseUrl(cfMode), providerOrderId,
+        amountPaise: order.total_paise, currency: 'INR',
+        clientId: cfClientId, clientSecret: cfClientSecret,
+        checkoutExpiresAt: orderResult.reservation_expires_at
+      });
+      if (evidence.ok && isCashfreeOrderRetryable(evidence.order, evidence.attemptState)) {
+        cfJson = evidence.order;
+      }
+    }
+
+    if (!cfJson?.payment_session_id) {
+      await adminClient.from('payments').update({
+        raw_payload: { create_http_status: createStatus || null, recovery_pending: true }
+      }).eq('provider_order_id', providerOrderId);
+      return jsonResponse(
+        {
+          error: 'CASHFREE_INITIATE_PENDING',
+          message: 'Payment setup is being checked. Your items are reserved; check Orders before trying again.',
+          order_id: order.id
+        },
+        503
+      );
+    }
+
+    await adminClient.from('payments').update({ raw_payload: cfJson }).eq('provider_order_id', providerOrderId);
 
     await adminClient
       .from('orders')

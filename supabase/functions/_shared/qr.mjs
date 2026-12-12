@@ -56,6 +56,10 @@ export async function buildSignedQrPayload({ tokenId, orderId, nonce, expiresAtM
   return `${QR_PREFIX}.${body}.${sig}`;
 }
 
+/**
+ * @param {unknown} rawQr
+ * @returns {{ ok: true, tokenId: string, orderId: string, expiresAtMs: number, sig: string } | { ok: false, code: string }}
+ */
 export function parseRawQrString(rawQr) {
   if (typeof rawQr !== 'string') return { ok: false, code: 'QR_INVALID' };
   const parts = rawQr.trim().split('.');
@@ -70,6 +74,10 @@ export function parseRawQrString(rawQr) {
   return { ok: true, tokenId, orderId, expiresAtMs, sig };
 }
 
+/**
+ * @param {{ rawQr: unknown, nonce?: string | null, expectedOrderId?: string | null, secret?: string | null, nowMs?: number }} opts
+ * @returns {Promise<{ ok: true, tokenId: string, orderId: string } | { ok: false, code: string }>}
+ */
 export async function verifySignedQrPayload({
   rawQr,
   nonce,

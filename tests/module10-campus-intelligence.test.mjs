@@ -41,3 +41,15 @@ test('food poll votes are unique, student-only, and only aggregate results are e
   assert.doesNotMatch(publicRpc, /'student_id'|'email'|'full_name'|'created_by'/);
   assert.match(pollMigration, /REVOKE ALL ON TABLE public\.food_polls, public\.food_poll_options, public\.food_poll_votes FROM PUBLIC, anon, authenticated/);
 });
+
+test('demo prep backfill preserves staff values and workload requires verified payments', async () => {
+  const sql = await readFile(new URL('../supabase/migrations/202612110001_verified_workload_and_demo_prep.sql', import.meta.url), 'utf8');
+  assert.match(sql, /shop.code = 'MAIN_CANTEEN'/);
+  assert.match(sql, /item.estimated_prep_minutes IS NULL/);
+  assert.match(sql, /\('Bottled Water', 1\)/);
+  assert.match(sql, /\('Chole Bhature', 10\)/);
+  assert.equal((sql.match(/p\.verified_at IS NOT NULL/g) || []).length, 2);
+  assert.match(sql, /WHEN aw.prep_order_count = 0 THEN 0/);
+  assert.match(sql, /ELSE 'LESS_BUSY'/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.get_public_shop_workload\(\) TO anon, authenticated/);
+});

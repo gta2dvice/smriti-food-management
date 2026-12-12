@@ -6,6 +6,10 @@ export const ASSIGNABLE_STAFF_ROLES = new Set(['SHOPKEEPER', 'KITCHEN_STAFF']);
  * Validates payloads for admin-manage-staff Edge Function.
  * Never permits assigning SUPER_ADMIN via API.
  */
+/**
+ * @param {any} payload
+ * @returns {{ ok: true, data: Record<string, any> } | ({ ok: false } & Record<string, any>)}
+ */
 export function validateAdminStaffPayload(payload) {
   if (!payload || typeof payload !== 'object') {
     return { ok: false, code: 'INVALID_BODY', message: 'Request body must be a JSON object.' };
