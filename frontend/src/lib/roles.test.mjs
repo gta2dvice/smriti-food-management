@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluatePortalAccess, evaluateRouteAccess, mapAuthError, resolvePostAuthDestination, ROLES } from './roles.js';
+import { evaluatePortalAccess, evaluateRouteAccess, getAuthErrorKind, mapAuthError, resolvePostAuthDestination, ROLES } from './roles.js';
+
+test('student portal accepts active students and separates credential failures from account failures', () => {
+  const access = (role, is_active = true) => evaluatePortalAccess({ profile: { role, is_active } }, 'student');
+  assert.equal(access(ROLES.STUDENT).allowed, true);
+  assert.equal(access(ROLES.STUDENT, false).reason, 'ACCOUNT_INACTIVE');
+  assert.equal(access(ROLES.SUPER_ADMIN).reason, 'ROLE_FORBIDDEN');
+  assert.equal(getAuthErrorKind({ code: 'invalid_credentials' }), 'invalid_credentials');
+  assert.equal(getAuthErrorKind({ code: 'PROFILE_LOAD_FAILED' }), 'profile_failed');
+  assert.equal(getAuthErrorKind({ code: 'PROFILE_ACCESS_FAILED' }), 'profile_access_failed');
+  assert.equal(getAuthErrorKind({ code: 'SESSION_CHANGED' }), 'session_unavailable');
+});
 
 test('evaluateRouteAccess rejects unauthenticated and inactive users', () => {
   assert.deepEqual(evaluateRouteAccess({ profile: null }), {

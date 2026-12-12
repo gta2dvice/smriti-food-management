@@ -43,12 +43,15 @@ test('live queue displays only paid active orders and uses existing secure state
   assert.match(orderService, /\.eq\('payment_status', 'PAID'\)[\s\S]*?\.in\('status', \['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'\]\)/);
   assert.match(orderService, /\.range\(offset, offset \+ pageSize - 1\)/);
   assert.match(liveDashboard, /getActivePaidOrders\(displayedOrders\)/);
-  assert.equal((liveDashboard.match(/runAction\(order\.id, \(\) => acceptOrder\(order\.id\)\)/g) || []).length, 2);
+  assert.equal((liveDashboard.match(/runAction\(order\.id, \(\) => acceptOrder\(order\.id\)\)/g) || []).length, 1);
   assert.doesNotMatch(liveDashboard, /acceptAndStart|acceptThenStartPreparing/);
   assert.match(liveDashboard, /createOrderActionGuard\(\)/);
   assert.match(liveDashboard, /mergeOrdersWithRecovery\(orders, recoveryOrders\)/);
-  assert.match(liveDashboard, /order\.status === 'ACCEPTED'[\s\S]*?runAction\(order\.id, \(\) => markOrderPreparing\(order\.id\)\)/);
-  assert.match(liveDashboard, /markOrderReady\(order\.id\)/);
+  assert.doesNotMatch(liveDashboard, /markOrderPreparing|markOrderReady/);
+  assert.match(liveDashboard, /canCollectOrder\(order\)[\s\S]*?setScanningOrder\(order\)/);
+  assert.match(liveDashboard, /<PreparationCountdown order=\{order\}/);
+  assert.match(read('frontend/src/pages/student/StudentPages.jsx'), /<PreparationCountdown order=\{order\}/);
+  assert.match(read('frontend/src/pages/shopkeeper/ShopkeeperLayout.jsx'), /window\.setInterval\(refresh, 15_000\)/);
   assert.match(liveDashboard, /expectedOrder=\{scanningOrder\}/);
   assert.doesNotMatch(liveDashboard, /customer_name_snapshot/);
 });

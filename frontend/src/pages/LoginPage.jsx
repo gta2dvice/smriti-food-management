@@ -54,14 +54,9 @@ export default function LoginPage({ flow = null }) {
       requestedPath?.startsWith('/admin') ? 'admin' : 'student'
   );
   const adminEntry = flow === 'admin' || (!flow && requestedPath?.startsWith('/admin'));
-  const isPortalFlow = flow === 'admin' || flow === 'shopkeeper';
-  const portalDecision = flow === 'admin'
-    ? evaluatePortalAccess({ profile, staffAssignments }, 'admin')
-    : flow === 'shopkeeper'
-      ? evaluatePortalAccess({ profile, staffAssignments }, 'shopkeeper')
-      : null;
+  const portalDecision = evaluatePortalAccess({ profile, staffAssignments }, intendedRole);
   const requiresAccountSwitch = Boolean(profile && (
-    (isPortalFlow && !portalDecision?.allowed) || (isPaymentReturn && !restoredPath)
+    !portalDecision.allowed || (isPaymentReturn && !restoredPath)
   ));
   const switchNotice = flow === 'shopkeeper' && portalDecision?.reason === 'STAFF_NOT_AUTHORIZED'
     ? t('auth:shopkeeperAccessDenied')
@@ -126,28 +121,26 @@ export default function LoginPage({ flow = null }) {
         return;
       }
 
-      if (flow === 'admin' || flow === 'shopkeeper') {
-        if (!(await isCurrentSession(result.data?.session))) {
+      if (!(await isCurrentSession(result.data?.session))) {
+        setErrorMsg(t('auth:accountChangedInAnotherTab'));
+        return;
+      }
+      const decision = evaluatePortalAccess(
+        { profile: result.profile, staffAssignments: result.staffAssignments },
+        intendedRole
+      );
+      if (!decision.allowed) {
+        const { error, stale } = await signOut(result.data?.session);
+        if (stale) {
           setErrorMsg(t('auth:accountChangedInAnotherTab'));
           return;
         }
-        const decision = evaluatePortalAccess(
-          { profile: result.profile, staffAssignments: result.staffAssignments },
-          flow
-        );
-        if (!decision.allowed) {
-          const { error, stale } = await signOut(result.data?.session);
-          if (stale) {
-            setErrorMsg(t('auth:accountChangedInAnotherTab'));
-            return;
-          }
-          setErrorMsg(error
-            ? t('auth:accountSwitchFailed')
-            : t(decision.reason === 'STAFF_NOT_AUTHORIZED'
-              ? 'auth:shopkeeperAccessDenied'
-              : 'auth:portalAccessDenied'));
-          return;
-        }
+        setErrorMsg(error
+          ? t('auth:accountSwitchFailed')
+          : t(decision.reason === 'STAFF_NOT_AUTHORIZED'
+            ? 'auth:shopkeeperAccessDenied'
+            : 'auth:portalAccessDenied'));
+        return;
       }
 
       const safeReturnPath = resolveAuthReturnPath({
@@ -237,9 +230,9 @@ export default function LoginPage({ flow = null }) {
           </div>
         )}
 
-        {(authNotice === 'SESSION_EXPIRED' || authNotice === 'ACCOUNT_INACTIVE') && !errorMsg && (
+        {authNotice && !errorMsg && (
           <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            {t('auth:sessionExpired')}
+            {mapAuthError({ code: authNotice }, i18n.language)}
           </div>
         )}
 

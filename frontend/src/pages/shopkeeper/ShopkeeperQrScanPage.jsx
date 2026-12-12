@@ -5,11 +5,12 @@ import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText } from '../../i18n/localizedContent.js';
 import { formatOrderToken } from '../../lib/orderToken.js';
-import { acceptOrder } from '../../services/orderService.js';
+import PreparationCountdown from '../../components/common/PreparationCountdown.jsx';
+import { canCollectOrder, qrAnnouncement } from '../../lib/preparation.js';
 import { confirmPickupQr, inspectOrderQr } from '../../services/qrService.js';
 
 export default function ShopkeeperQrScanPage({ expectedOrder = null, onBusyChange }) {
-  const { activeAssignment, isOnline, reloadOrders } = useOutletContext();
+  const { activeAssignment, isOnline, reloadOrders, announceQr } = useOutletContext();
   const shopId = activeAssignment?.shop_id;
   return (
     <OrderQrInspector
@@ -19,11 +20,12 @@ export default function ShopkeeperQrScanPage({ expectedOrder = null, onBusyChang
       onBusyChange={onBusyChange}
       isOnline={isOnline}
       reloadOrders={reloadOrders}
+      announceQr={announceQr}
     />
   );
 }
 
-function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloadOrders }) {
+function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloadOrders, announceQr }) {
   const { t, i18n } = useTranslation(['qr', 'orders']);
   const readerId = useId();
   const cameraRef = useRef(null);
@@ -31,12 +33,12 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
   const mountedRef = useRef(false);
   const requestRef = useRef(false);
   const inspectedQrRef = useRef('');
+  const lastCollectedQrRef = useRef('');
   const [cameraPhase, setCameraPhase] = useState('idle');
   const [cameraError, setCameraError] = useState('');
   const [manualQr, setManualQr] = useState('');
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState(null);
-  const [acceptError, setAcceptError] = useState(false);
   const [handoverError, setHandoverError] = useState(false);
   const lang = i18n.language;
 
@@ -93,7 +95,9 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
         { facingMode: 'environment' },
         { fps: 10 },
         (decodedText) => {
-          if (!session.cancelled) void performScanRef.current?.(decodedText);
+          if (!session.cancelled && decodedText.trim() !== lastCollectedQrRef.current) {
+            void performScanRef.current?.(decodedText);
+          }
         },
         () => { /* A frame without a complete QR is normal. */ }
       );
@@ -131,7 +135,6 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
     setBusy('inspect');
     onBusyChange?.(true);
     setCameraError('');
-    setAcceptError(false);
     setManualQr('');
     try {
       // Verification can proceed while the stream is released.
@@ -141,8 +144,13 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
       const nextResult = inspection ?? { code: 'VERIFY_FAILED' };
       inspectedQrRef.current = nextResult.outcome === 'INSPECTED' ? payload : '';
       setResult(nextResult);
+      speakResult(nextResult);
     } catch {
-      if (mountedRef.current) setResult({ code: 'NETWORK_ERROR' });
+      if (mountedRef.current) {
+        const failure = { code: 'NETWORK_ERROR' };
+        setResult(failure);
+        speakResult(failure);
+      }
     } finally {
       requestRef.current = false;
       if (mountedRef.current) {
@@ -156,50 +164,23 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
     performScanRef.current = performScan;
   });
 
-  async function handleAccept() {
-    const order = result?.order;
-    if (!isOnline || requestRef.current || order?.status !== 'NEW' || !inspectedQrRef.current) return;
-    requestRef.current = true;
-    setBusy('accept');
-    onBusyChange?.(true);
-    setAcceptError(false);
-
-    const inspectAgain = () => inspectOrderQr(inspectedQrRef.current, shopId, expectedOrder?.id);
-    try {
-      const latest = await inspectAgain();
-      if (!mountedRef.current) return;
-      if (latest?.outcome !== 'INSPECTED' || latest.order.id !== order.id || latest.order.status !== 'NEW') {
-        setResult(latest ?? { code: 'VERIFY_FAILED' });
-        return;
-      }
-
-      const { error } = await acceptOrder(order.id);
-      if (!mountedRef.current) return;
-      if (error) {
-        // A second staff device may have accepted while this request was in flight.
-        const current = await inspectAgain();
-        if (!mountedRef.current) return;
-        setResult(current ?? { code: 'VERIFY_FAILED' });
-        setAcceptError(current?.outcome === 'INSPECTED' && current.order.status === 'NEW');
-      } else {
-        setResult({ ...latest, order: { ...latest.order, status: 'ACCEPTED' } });
-      }
-      void reloadOrders?.().catch(() => {});
-    } catch {
-      if (mountedRef.current) setAcceptError(true);
-    } finally {
-      requestRef.current = false;
-      if (mountedRef.current) {
-        setBusy('');
-        onBusyChange?.(false);
-      }
+  function speakResult(value) {
+    const message = qrAnnouncement(value);
+    const numbers = new Intl.NumberFormat(lang, { useGrouping: false });
+    function spokenNumber(number) {
+      return number == null ? '' : numbers.format(number);
     }
+    announceQr?.(t(`qr:voice.${message}`, {
+      order: spokenNumber(value.order?.customer_token_number ?? value.customer_token_number),
+      selected: spokenNumber(expectedOrder?.customer_token_number),
+      scanned: spokenNumber(value.scanned_token_number)
+    }), ['correct', 'collected'].includes(message));
   }
 
   async function handleConfirmHandover() {
     const order = result?.outcome === 'INSPECTED' ? result.order : null;
     if (!isOnline || !shopId || requestRef.current || !inspectedQrRef.current ||
-        order?.status !== 'READY_FOR_PICKUP' || order.payment_status !== 'PAID') return;
+        !canCollectOrder(order)) return;
 
     requestRef.current = true;
     setBusy('confirm');
@@ -208,18 +189,23 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
     try {
       const confirmed = await confirmPickupQr(inspectedQrRef.current, shopId, expectedOrder?.id ?? order.id);
       if (!mountedRef.current) return;
-      if (confirmed?.outcome === 'COMPLETED' || confirmed?.outcome === 'ALREADY_COLLECTED') {
+      speakResult(confirmed ?? { code: 'VERIFY_FAILED' });
+      if ((confirmed?.ok === true && confirmed.outcome === 'COMPLETED') || confirmed?.outcome === 'ALREADY_COLLECTED') {
+        if (confirmed.outcome === 'COMPLETED') lastCollectedQrRef.current = inspectedQrRef.current;
         inspectedQrRef.current = '';
         setResult(confirmed);
         void reloadOrders?.().catch(() => {});
-      } else if (confirmed?.outcome && !['ERROR', 'OFFLINE'].includes(confirmed.outcome)) {
+      } else if (confirmed?.outcome && !['ERROR', 'OFFLINE', 'COMPLETED'].includes(confirmed.outcome)) {
         inspectedQrRef.current = '';
         setResult(confirmed);
       } else {
         setHandoverError(true);
       }
     } catch {
-      if (mountedRef.current) setHandoverError(true);
+      if (mountedRef.current) {
+        setHandoverError(true);
+        speakResult({ code: 'NETWORK_ERROR' });
+      }
     } finally {
       requestRef.current = false;
       if (mountedRef.current) {
@@ -229,9 +215,14 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
     }
   }
 
+  useEffect(() => {
+    if (result?.outcome !== 'COMPLETED') return undefined;
+    const timeout = window.setTimeout(() => setResult(null), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [result]);
+
   function handleScanNext() {
     inspectedQrRef.current = '';
-    setAcceptError(false);
     setHandoverError(false);
     setResult(null);
     setManualQr('');
@@ -271,7 +262,7 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
       <div id={readerId} className={cameraPhase !== 'idle' && !result ? 'w-full overflow-hidden rounded-xl border border-stone-300 bg-black' : 'hidden'} />
       {busy && (
         <p role="status" className="rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm font-semibold text-stone-800">
-          {t(busy === 'confirm' ? 'qr:scanner.confirming' : busy === 'accept' ? 'qr:scanner.accepting' : 'qr:scanner.verifying')}
+          {t(busy === 'confirm' ? 'qr:scanner.confirming' : 'qr:scanner.verifying')}
         </p>
       )}
 
@@ -307,7 +298,8 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
 
       {order && (
         <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 text-stone-950">
-          <h3 className="text-lg font-bold">{t('qr:scanner.orderDetails')}</h3>
+          <h3 className="text-lg font-bold text-emerald-800">{t('qr:scanner.verifiedTitle')}</h3>
+          <PreparationCountdown order={order} />
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <div><dt>{t('orders:student.orderToken')}</dt><dd className="text-lg font-bold">{formatOrderToken(order) || t('orders:student.tokenPending')}</dd></div>
             <div><dt>{t('qr:scanner.orderStatus')}</dt><dd className="font-bold">{t(`orders:status.${order.status}`)}</dd></div>
@@ -336,15 +328,10 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
           {order.special_instructions && (
             <div className="text-sm"><h4 className="font-bold">{t('orders:shopkeeper.instructions')}</h4><p className="whitespace-pre-wrap break-words">{order.special_instructions}</p></div>
           )}
-          {acceptError && <p role="alert" className="text-sm text-red-800">{t('qr:scanner.acceptFailed')}</p>}
+          {order.status === 'NEW' && <p className="text-amber-900">{t('qr:scanner.acceptOnDashboard')}</p>}
           {handoverError && <p role="alert" className="text-sm text-red-800">{t('qr:scanner.confirmFailed')}</p>}
           <div className="flex flex-wrap gap-2">
-            {order.status === 'NEW' && order.payment_status === 'PAID' && (
-              <button type="button" disabled={!isOnline || Boolean(busy)} onClick={() => void handleAccept()} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
-                {t('orders:shopkeeper.acceptBtn')}
-              </button>
-            )}
-            {order.status === 'READY_FOR_PICKUP' && order.payment_status === 'PAID' && (
+            {canCollectOrder(order) && (
               <button type="button" disabled={!isOnline || Boolean(busy)} onClick={() => void handleConfirmHandover()} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
                 {t('qr:scanner.confirmHandoverBtn')}
               </button>
@@ -363,9 +350,14 @@ function OrderQrInspector({ shopId, expectedOrder, onBusyChange, isOnline, reloa
       )}
 
       {result && !order && !['COMPLETED', 'ALREADY_COLLECTED'].includes(result.outcome) && (
-        <section role="alert" className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4 text-red-950">
+        <section role="alert" className={`space-y-3 rounded-xl border p-4 ${result.code === 'QR_EXPIRED'
+          ? 'border-amber-300 bg-amber-50 text-amber-950'
+          : 'border-red-300 bg-red-50 text-red-950'}`}>
           <h3 className="text-lg font-bold">{t('qr:scanner.errorTitle')}</h3>
           <p className="text-sm leading-6">{t([`qr:scanner.errors.${result.code || result.error}`, 'qr:scanner.inspectionFailed'])}</p>
+          {result.outcome === 'MISMATCH' && result.scanned_token_number != null && (
+            <p>{t('qr:scanner.scannedOrderTitle', { order: formatOrderToken({ customer_token_number: result.scanned_token_number }) })}</p>
+          )}
           {scanNext}
         </section>
       )}

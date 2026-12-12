@@ -161,9 +161,19 @@ export default function ShopkeeperLayout() {
     }
   }, [audioUnlocked, remindersEnabled, shopId, soundEnabled, speakOrder, voiceEnabled]);
 
-  alertHandlersRef.current.onSpeechError = (_task, error) => {
-    if (audioUnlocked) {
-      playNewOrderChime(audioContextRef).catch(() => setAudioUnlocked(false));
+  function announceQr(text, success) {
+    const frequency = success ? 1046 : 440;
+    if (voiceEnabled) {
+      speechQueueRef.current?.replay(`qr:${frequency}:${text}`, text, i18n.language === 'hi' ? 'hi-IN' : 'en-IN');
+    } else if (soundEnabled && audioUnlocked) {
+      void playNewOrderChime(audioContextRef, frequency).catch(() => {});
+    }
+  }
+
+  alertHandlersRef.current.onSpeechError = (task, error) => {
+    const frequency = task.id.startsWith('qr:440:') ? 440 : task.id.startsWith('qr:1046:') ? 1046 : 880;
+    if (soundEnabled && audioUnlocked) {
+      playNewOrderChime(audioContextRef, frequency).catch(() => setAudioUnlocked(false));
     }
     setAlertMessage(error?.message?.toLowerCase().includes('hindi')
       ? 'shopkeeper:actions.hindiVoiceUnavailable'
@@ -367,6 +377,15 @@ export default function ShopkeeperLayout() {
     };
   }, []);
 
+  const connectionHealthy = isOnline && realtimeStatus === 'SUBSCRIBED';
+  useEffect(() => {
+    if (!isOnline || !shopId || connectionHealthy) return undefined;
+    const refresh = () => void loadOrders({ alertMissedEvents: true });
+    refresh();
+    const interval = window.setInterval(refresh, 15_000);
+    return () => window.clearInterval(interval);
+  }, [connectionHealthy, isOnline, loadOrders, shopId]);
+
   const shopName = getLocalizedText(activeAssignment?.shops, 'name_en', 'name_hi', i18n.language);
 
   const navItems = [
@@ -376,7 +395,6 @@ export default function ShopkeeperLayout() {
     { to: '/shopkeeper/summary', label: t('shopkeeper:nav.sales'), icon: 'sales' }
   ];
 
-  const connectionHealthy = isOnline && realtimeStatus === 'SUBSCRIBED';
   const alertsEnabled = soundEnabled || voiceEnabled;
   const alertPlaybackActive = alertsEnabled && audioUnlocked;
 
@@ -452,6 +470,7 @@ export default function ShopkeeperLayout() {
               saveAlertPreferences: setAlertPreferences,
               speakOrder: (order) => speakOrder(order, true),
               stopOrderAlerts: cancelSpeech,
+              announceQr,
               playPickupSuccess,
               playPickupFailure
             }}

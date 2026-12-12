@@ -140,5 +140,9 @@
     "refundPending": "लंबित रिफंड",
     "netCollected": "शुद्ध प्राप्त राशि",
     "reconcileBtn": "लंबित भुगतान सिंक करें"
+  },
+  "preparation": {
+    "remaining": "तैयारी का शेष समय · {{time}}",
+    "estimate": "तैयार होने का अनुमानित समय · {{date}}"
   }
 }

@@ -1,3 +1,4 @@
+import PreparationCountdown from '../../components/common/PreparationCountdown.jsx';
 import StudentMenuShortcuts from '../../components/student/StudentMenuShortcuts.jsx';
 import PickupTicketEmail from '../../components/student/PickupTicketEmail.jsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -1122,7 +1123,7 @@ function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
   const stages = ['confirmed', 'preparing', 'ready', 'collected'];
   const rangeKey = Number.isFinite(aheadCount) ? getQueueWaitRange(aheadCount) : null;
   let estimate = '';
-  if (['queue', 'preparing'].includes(progress) && rangeKey) {
+  if (['queue', 'preparing'].includes(progress) && rangeKey && !order.preparation_due_at) {
     estimate = t('orders:student.waitingEstimate', {
       estimate: t(`orders:student.waitRanges.${rangeKey}`)
     });
@@ -1132,7 +1133,7 @@ function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
     <section className="space-y-3 border-y border-stone-100 py-3" aria-live="polite" aria-label={t('orders:student.orderProgress')}>
       <ol className="grid grid-cols-4 gap-1">
         {stages.map((stage, index) => {
-          const isComplete = index < currentIndex;
+          const isComplete = progress === 'collected' || index < currentIndex;
           const isCurrent = index === currentIndex;
           return (
             <li key={stage} aria-current={isCurrent ? 'step' : undefined} className="min-w-0 text-center">
@@ -1147,8 +1148,9 @@ function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
         })}
       </ol>
       <p className="text-sm font-semibold leading-5 text-stone-900">{t(`orders:student.progress.${progress}`)}</p>
+      <PreparationCountdown order={order} />
       {estimate && <p className="text-sm leading-5 text-stone-700">{estimate}</p>}
-      {!estimate && queueError && ['queue', 'preparing'].includes(progress) && (
+      {!estimate && !order.preparation_due_at && queueError && ['queue', 'preparing'].includes(progress) && (
         <p className="text-sm leading-5 text-stone-600">{t('orders:student.queueUnavailable')}</p>
       )}
       {progress === 'queue' && aheadCount >= 5 && (

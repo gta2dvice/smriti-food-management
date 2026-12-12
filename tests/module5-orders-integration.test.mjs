@@ -242,7 +242,7 @@ test(
       });
       assert.equal(payResDup.data.duplicate, true);
 
-      // 3. Cross-shop denial + valid state transitions (NEW -> ACCEPTED -> PREPARING -> READY_FOR_PICKUP)
+      // 3. Cross-shop denial, atomic acceptance, and scheduled readiness.
       const crossAccept = await sk2.client.rpc('accept_order', { p_order_id: order.id });
       assert.ok(crossAccept.error);
 
@@ -250,13 +250,33 @@ test(
       assert.ok(invalidReady.error);
 
       const acc = await sk1.client.rpc('accept_order', { p_order_id: order.id });
-      assert.equal(acc.data.status, 'ACCEPTED');
+      assert.ifError(acc.error);
+      assert.equal(acc.data.status, 'PREPARING');
+      assert.ok(Date.parse(acc.data.preparation_due_at) > Date.now());
 
-      const prep = await sk1.client.rpc('mark_order_preparing', { p_order_id: order.id });
-      assert.equal(prep.data.status, 'PREPARING');
+      const repeated = await sk1.client.rpc('accept_order', { p_order_id: order.id });
+      assert.ifError(repeated.error);
+      assert.equal(repeated.data.preparation_due_at, acc.data.preparation_due_at);
+      assert.ok((await sk1.client.rpc('mark_order_ready', { p_order_id: order.id })).error);
 
-      const ready = await sk1.client.rpc('mark_order_ready', { p_order_id: order.id });
-      assert.equal(ready.data.status, 'READY_FOR_PICKUP');
+      const acceptEvents = await admin.from('order_events').select('to_status')
+        .eq('order_id', order.id).in('to_status', ['ACCEPTED', 'PREPARING']);
+      assert.ifError(acceptEvents.error);
+      assert.deepEqual(acceptEvents.data.map((event) => event.to_status).sort(), ['ACCEPTED', 'PREPARING']);
+
+      // Advance the isolated fixture's deadline and let the actual cron job process it.
+      const advanceDeadline = await admin.from('orders')
+        .update({ preparation_due_at: new Date(Date.now() - 60_000).toISOString() }).eq('id', order.id);
+      assert.ifError(advanceDeadline.error);
+      let readyStatus;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const ready = await sk1.client.from('orders').select('status').eq('id', order.id).single();
+        assert.ifError(ready.error);
+        readyStatus = ready.data.status;
+        if (readyStatus === 'READY_FOR_PICKUP') break;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      assert.equal(readyStatus, 'READY_FOR_PICKUP');
 
       // 4. Daily summary verifies gross = 8000 paise
       const summaryRes = await sk1.client.rpc('get_daily_summary', { p_shop_id: s1.id });

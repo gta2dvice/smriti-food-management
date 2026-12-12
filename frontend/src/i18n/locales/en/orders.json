@@ -140,5 +140,9 @@
     "refundPending": "Refunds Pending",
     "netCollected": "Net Collected Revenue",
     "reconcileBtn": "Sync Pending Payments"
+  },
+  "preparation": {
+    "remaining": "Preparation time remaining · {{time}}",
+    "estimate": "Estimated readiness · {{date}}"
   }
 }

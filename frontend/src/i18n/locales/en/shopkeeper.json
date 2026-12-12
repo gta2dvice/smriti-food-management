@@ -43,6 +43,9 @@
     "preferenceSaveError": "Alert preferences could not be saved on this device. Check browser storage and try again."
   },
   "dashboard": {
+    "activeOrders": "Active orders",
+    "activeCount": "All active",
+
     "todayOrders": "Today's orders",
     "todayTotal": "Active today",
     "emptyToday": "No active orders today",
@@ -149,8 +152,8 @@
     "title": "Quick guide",
     "description": "Four steps to prepare and hand over an order.",
     "stepNew": "A new paid order appears here.",
-    "stepPrepare": "Select Start Preparing.",
-    "stepReady": "Select Mark Ready when food is done.",
+    "stepPrepare": "Preparation starts automatically when you accept an order.",
+    "stepReady": "The order becomes ready when the timer ends. If the food is ready sooner, scan the pickup QR.",
     "stepPickup": "Scan the customer's order QR at pickup.",
     "skip": "Got it",
     "reopen": "Open the quick guide"

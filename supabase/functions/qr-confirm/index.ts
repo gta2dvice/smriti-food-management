@@ -51,12 +51,15 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: false, outcome: 'INVALID', code: parsed.code }, 400);
     }
 
-    const { data: qrRow } = await adminClient
+    const { data: qrRow, error: tokenError } = await adminClient
       .from('qr_tokens')
       .select('id, order_id, nonce')
       .eq('id', parsed.tokenId)
       .maybeSingle();
 
+    if (tokenError) {
+      return jsonResponse({ error: 'CONFIRM_FAILED' }, 500);
+    }
     if (!qrRow) {
       return jsonResponse({ ok: false, outcome: 'INVALID', code: 'QR_INVALID' }, 404);
     }
