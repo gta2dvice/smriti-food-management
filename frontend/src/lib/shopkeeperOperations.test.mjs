@@ -4,6 +4,7 @@ import {
   acceptThenStartPreparing,
   createOrderActionGuard,
   getActivePaidOrders,
+  getDashboardOrderExpiry,
   getElapsedQueueMinutes,
   getHumanWaitTime,
   getIndiaBusinessDate,
@@ -171,4 +172,16 @@ test('the same order action cannot run twice concurrently', async () => {
   assert.equal(executions, 1);
   releaseFirst();
   await first;
+});
+
+test('dashboard expiry is 24 elapsed hours from placement for every order status', () => {
+  const placed_at = '2026-12-12T23:59:59.999+05:30';
+  const expected = Date.parse('2026-12-13T23:59:59.999+05:30');
+  for (const status of ['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED', 'CANCELLED']) {
+    const order = { placed_at, status, updated_at: '2026-12-13T10:00:00Z' };
+    const expiry = getDashboardOrderExpiry(order);
+    assert.equal(expiry, expected);
+    assert.equal(expiry > expected - 1, true);
+    assert.equal(expiry > expected, false);
+  }
 });
