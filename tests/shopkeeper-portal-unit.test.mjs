@@ -50,7 +50,7 @@ test('live queue displays only paid active orders and uses existing secure state
   assert.doesNotMatch(liveDashboard, /markOrderPreparing|markOrderReady/);
   assert.match(liveDashboard, /canCollectOrder\(order\)[\s\S]*?setScanningOrder\(order\)/);
   assert.match(liveDashboard, /<PreparationCountdown order=\{order\}/);
-  assert.match(read('frontend/src/pages/student/StudentPages.jsx'), /<PreparationCountdown order=\{order\}/);
+  assert.match(read('frontend/src/components/student/StudentOrderTicket.jsx'), /readyAt=\{order\.preparation_due_at\}/);
   assert.match(read('frontend/src/pages/shopkeeper/ShopkeeperLayout.jsx'), /window\.setInterval\(refresh, 15_000\)/);
   assert.match(liveDashboard, /expectedOrder=\{scanningOrder\}/);
   assert.doesNotMatch(liveDashboard, /customer_name_snapshot/);

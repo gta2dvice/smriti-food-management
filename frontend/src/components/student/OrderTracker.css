@@ -1,0 +1,86 @@
+.order-tracker {
+  --ticket-background: #f4f6f4;
+  --ticket-card: #fff;
+  --ticket-text: #14201a;
+  --ticket-muted: #6b7a72;
+  --ticket-divider: #e3e9e5;
+  --ticket-accent: #0f7a5a;
+  --ticket-track: #dfe7e2;
+  width: 100%;
+  max-width: 440px;
+  margin-inline: auto;
+  padding: clamp(16px, 5vw, 28px);
+  border: 1px solid var(--ticket-divider);
+  border-radius: 20px;
+  background: var(--ticket-card);
+  color: var(--ticket-text);
+  font-family: system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="dark"] .order-tracker {
+  --ticket-background: #0f1512;
+  --ticket-card: #17201b;
+  --ticket-text: #eaf2ed;
+  --ticket-muted: #8da096;
+  --ticket-divider: #25322b;
+  --ticket-accent: #3ddc9a;
+  --ticket-track: #25322b;
+}
+
+.order-tracker__top,
+.order-tracker__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.order-tracker__top { font-weight: 500; }
+.order-tracker__top .order-tracker__muted { flex-shrink: 0; }
+.order-tracker__muted { color: var(--ticket-muted); font-size: 14px; font-weight: 400; }
+.order-tracker__hero { display: grid; gap: 16px; margin-block: 20px; text-align: center; }
+.order-tracker__pickup { min-width: 0; }
+.order-tracker__pickup p { margin-top: 6px; }
+.order-tracker__qr { display: block; width: 200px; max-width: 100%; height: auto; margin-inline: auto; }
+.order-tracker__summary { min-width: 0; }
+.order-tracker__headline {
+  color: var(--ticket-accent);
+  font-size: clamp(44px, 17vw, 68px);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.04em;
+  line-height: 1.08;
+}
+.order-tracker__status { font-size: 18px; font-weight: 500; line-height: 1.4; }
+.order-tracker__summary .order-tracker__muted { margin-top: 4px; }
+.order-tracker__stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.order-tracker__stages li { color: var(--ticket-muted); font-size: 13px; }
+.order-tracker__stages li::before {
+  display: block;
+  height: 4px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: var(--ticket-track);
+  content: "";
+}
+.order-tracker__stages .order-tracker__stage--reached::before { background: var(--ticket-accent); }
+.order-tracker__stages [aria-current] { color: var(--ticket-text); font-weight: 700; }
+.order-tracker__items { margin-top: 18px; border-top: 1px solid var(--ticket-divider); padding-block: 8px; }
+.order-tracker__items li { padding-block: 4px; color: var(--ticket-muted); font-size: 14px; }
+.order-tracker__row > :last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.order-tracker__total { border-top: 1px solid var(--ticket-divider); padding-top: 12px; font-weight: 700; }
+.order-tracker__total small { margin-inline-start: 6px; }
+.order-tracker__actions { display: grid; gap: 12px; }
+.order-tracker__actions:not(:empty) { margin-top: 12px; }
+.order-tracker__skeleton { margin-top: 16px; height: 220px; border-radius: 12px; background: var(--ticket-background); }
+.order-tracker > [role="alert"] button,
+.order-tracker__pickup button { min-height: 44px; color: var(--ticket-accent); font-weight: 600; text-decoration: underline; }
+
+@media (min-width: 768px) {
+  .order-tracker { max-width: 820px; padding: 28px; }
+  .order-tracker__hero--qr { grid-template-columns: minmax(0, 220px) minmax(0, 1fr); align-items: center; text-align: right; }
+  .order-tracker__pickup { text-align: center; }
+  .order-tracker__qr { width: 220px; }
+  .order-tracker__headline { font-size: 96px; }
+}

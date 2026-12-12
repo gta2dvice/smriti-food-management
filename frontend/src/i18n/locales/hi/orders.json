@@ -144,5 +144,27 @@
   "preparation": {
     "remaining": "तैयारी का शेष समय · {{time}}",
     "estimate": "तैयार होने का अनुमानित समय · {{date}}"
+  },
+  "tracker": {
+    "token": "टोकन #{{token}}",
+    "qrLabel": "टोकन {{token}} के लिए पिकअप क्यूआर",
+    "timeRemaining": "तैयारी का शेष समय {{time}}",
+    "soon": "जल्द",
+    "almostThere": "बस थोड़ा इंतज़ार",
+    "estimate": "यह अनुमान है, थोड़ा अधिक समय लग सकता है",
+    "total": "कुल",
+    "loadError": "आपका ऑर्डर लोड नहीं हो सका। फिर से कोशिश करें।",
+    "status": {
+      "confirmed": "ऑर्डर की पुष्टि हो गई",
+      "preparing": "आपका खाना बन रहा है",
+      "ready": "लेने के लिए तैयार",
+      "collected": "ऑर्डर मिल गया, खाने का आनंद लें"
+    },
+    "stage": {
+      "confirmed": "पुष्टि हुई",
+      "preparing": "बन रहा है",
+      "ready": "तैयार",
+      "collected": "मिल गया"
+    }
   }
 }
