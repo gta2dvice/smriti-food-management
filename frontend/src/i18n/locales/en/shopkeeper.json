@@ -1,4 +1,22 @@
 {
+  "checklist": {
+    "title": "Preparation checklist",
+    "progress": "{{prepared}}/{{total}} prepared"
+  },
+  "rejection": {
+    "chooseReason": "Why are you rejecting this order?",
+    "chooseItems": "Select the unavailable items",
+    "availabilityNotice": "Selected items will be marked unavailable on the menu.",
+    "unavailableSummary": "Food unavailable: {{items}}",
+    "confirm": "Confirm rejection",
+    "failed": "Could not confirm the rejection. Refresh the orders or try again.",
+    "reasons": {
+      "unavailable": "Food unavailable",
+      "busy": "Kitchen too busy",
+      "closing": "Shop closing",
+      "other": "Other reason"
+    }
+  },
   "surplusSales": {
     "title": "SaveFood performance · All time",
     "units_one": "{{count}} surplus unit sold",
@@ -23,6 +41,7 @@
   },
   "actions": {
     "readyToCollect": "Ready to Collect",
+    "manualReadinessDelay": "You can mark an order ready 10 seconds after accepting it.",
     "automaticReadiness": "The preparation timer marks this order ready automatically.",
     "acceptOrder": "Accept Order",
     "rejectOrder": "Reject Order",

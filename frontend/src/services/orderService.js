@@ -1,4 +1,4 @@
-import { DASHBOARD_ORDER_WINDOW_MS } from '../lib/shopkeeperOperations.js';
+import { DASHBOARD_ORDER_WINDOW_MS, retryEarlyReadiness } from '../lib/shopkeeperOperations.js';
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
 import { savePaymentCartSnapshot, savePendingPaymentOrderId } from '../lib/paymentReturn.js';
 
@@ -283,8 +283,13 @@ export async function acceptOrder(orderId) {
   return supabase.rpc('accept_order', { p_order_id: orderId });
 }
 
-export async function rejectOrder(orderId, reason) {
+export async function rejectOrder(orderId, reason, unavailableItemIds = []) {
   if (!supabase) return { error: new Error('Supabase not configured') };
+  if (unavailableItemIds.length) {
+    return supabase.rpc('reject_order_with_unavailable_items', {
+      p_order_id: orderId, p_reason: reason, p_item_ids: unavailableItemIds
+    });
+  }
   return supabase.rpc('reject_order', { p_order_id: orderId, p_reason: reason });
 }
 
@@ -295,7 +300,7 @@ export async function markOrderPreparing(orderId) {
 
 export async function markOrderReady(orderId) {
   if (!supabase) return { error: new Error('Supabase not configured') };
-  return supabase.rpc('mark_order_ready', { p_order_id: orderId });
+  return retryEarlyReadiness(() => supabase.rpc('mark_order_ready', { p_order_id: orderId }));
 }
 
 export async function initiateOrderRefund(orderId) {

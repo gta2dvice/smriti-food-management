@@ -23,6 +23,21 @@
     }
   },
   "scanner": {
+    "readyShort": "Ready for pickup",
+    "preparingShort": "Still preparing",
+    "awaitingShort": "Waiting for acceptance",
+    "handoverAllowed": "Confirm after handing over the food.",
+    "details": "Details",
+    "checkingShort": "Checking QR…",
+    "torch": "Flashlight",
+    "torchFailed": "Could not switch the flashlight.",
+    "shortErrors": {
+      "QR_INVALID": "Invalid QR",
+      "QR_INVALID_SIGNATURE": "Invalid QR",
+      "QR_EXPIRED": "QR expired",
+      "QR_WRONG_SHOP": "Wrong canteen",
+      "QR_ORDER_MISMATCH": "Wrong order"
+    },
     "title": "Scan Pickup QR",
     "subtitle": "Scan the student's QR code to verify order details before handover.",
     "startCamera": "Start Camera Scanner",
