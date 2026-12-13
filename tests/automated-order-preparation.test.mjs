@@ -55,3 +55,24 @@ test('database scheduler and redemption retain disjoint transitions and one-time
   assert.match(redemption, /v_order.status = 'COMPLETED'::public.order_status/);
   assert.match(redemption, /AND status = 'ACTIVE'::public.qr_token_status/);
 });
+
+test('manual readiness guards verified payment, acceptance age and duplicate notifications', () => {
+  const migration = readFileSync(new URL('../supabase/migrations/202612130001_manual_order_readiness.sql', import.meta.url), 'utf8');
+  const [acceptance, manual] = migration.split('CREATE OR REPLACE FUNCTION public.mark_order_ready');
+  assert.match(acceptance, /v_accepted_at := clock_timestamp\(\)/);
+  assert.match(manual, /FOR UPDATE/);
+  assert.match(manual, /is_authorized_shop_staff/);
+  assert.match(manual, /p\.verified_at IS NOT NULL/);
+  assert.match(manual, /to_status = 'ACCEPTED'/);
+  assert.match(manual, /clock_timestamp\(\) < v_accepted_at \+ interval '10 seconds'/);
+  assert.ok(manual.indexOf("IF v_order.status = 'READY_FOR_PICKUP'") < manual.indexOf('INSERT INTO public.notifications'));
+  assert.match(manual, /INSERT INTO public.notifications[\s\S]*?'ORDER_READY'/);
+});
+
+test('latest acceptance migration defaults to ten minutes and preserves explicit longer preparation', () => {
+  const migration = readFileSync(new URL('../supabase/migrations/202612130002_default_preparation_ten_minutes.sql', import.meta.url), 'utf8');
+  assert.match(migration, /WHEN count\(\*\) > 1 OR max\(fi\.estimated_prep_minutes\) > 10 THEN 15\s+ELSE 10/);
+  assert.match(migration, /v_order\.preparation_due_at IS NOT NULL THEN\s+RETURN v_order/);
+  assert.match(migration, /preparation_due_at = v_accepted_at \+ make_interval\(mins => v_minutes\)/);
+  assert.match(migration, /'Order accepted', v_accepted_at/);
+});

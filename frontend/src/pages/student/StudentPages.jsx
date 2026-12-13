@@ -13,7 +13,7 @@ import { saveAuthReturnPath } from '../../lib/authNavigation.js';
 import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n/formatters.js';
 import { getLocalizedText, matchesLocalizedSearch } from '../../i18n/localizedContent.js';
 import LoadingState from '../../components/common/LoadingState.jsx';
-import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, voteFoodPoll } from '../../services/menuService.js';
+import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, subscribeToMenuUpdates, voteFoodPoll } from '../../services/menuService.js';
 import {
   cancelStudentOrder,
   fetchStudentOrders,
@@ -289,9 +289,9 @@ export function StudentMenuPage({ publicMode = false }) {
   const isPublic = publicMode || !profile;
   const needsSurplusOffers = SHOW_STUDENT_OFFERS || cartItems.some((item) => item.surplus_offer_id);
 
-  const loadMenu = useCallback(async () => {
+  const loadMenu = useCallback(async ({ force = false } = {}) => {
     try {
-      const res = isPublic ? await fetchPublicMenu() : await fetchStudentMenu();
+      const res = isPublic ? await fetchPublicMenu({ force }) : await fetchStudentMenu({ force });
       if (res.error && !res.stale) {
         setMenuError(true);
         setMenuStale(true);
@@ -319,7 +319,7 @@ export function StudentMenuPage({ publicMode = false }) {
       const timer = window.setInterval(loadMenu, 120000);
       return () => window.clearInterval(timer);
     }
-    return subscribeToMenuUpdates('student-menu-live', null, loadMenu);
+    return subscribeToMenuUpdates('student-menu-live', null, () => loadMenu({ force: true }));
   }, [isPublic, loadMenu]);
 
   const loadWorkload = useCallback(async () => {
@@ -1217,6 +1217,7 @@ export function StudentOrdersPage() {
   const [notice, setNotice] = useState('');
   const [orderError, setOrderError] = useState('');
   const [collectedToken, setCollectedToken] = useState(null);
+  const [readyNoticeIds, setReadyNoticeIds] = useState([]);
   const lastOrderSnapshot = useRef(null);
   const [queueEstimates, setQueueEstimates] = useState({});
   const [queueError, setQueueError] = useState(false);
@@ -1257,8 +1258,19 @@ export function StudentOrdersPage() {
         order.status === 'COMPLETED' && previous.activeIds.has(order.id)
       );
       if (collected) setCollectedToken(formatOrderToken(collected) || '');
+      if (previous?.studentId === profile.id) {
+        const newlyReady = nextOrders.filter((order) =>
+          order.status === 'READY_FOR_PICKUP' && order.payment_status === 'PAID' && previous.preReadyIds.has(order.id)
+        );
+        if (newlyReady.length) {
+          setReadyNoticeIds((ids) => [...new Set([...ids, ...newlyReady.map((order) => order.id)])]);
+        }
+      }
       lastOrderSnapshot.current = {
         studentId: profile.id,
+        preReadyIds: new Set(nextOrders.filter((order) =>
+          order.payment_status === 'PAID' && ['NEW', 'ACCEPTED', 'PREPARING'].includes(order.status)
+        ).map((order) => order.id)),
         activeIds: new Set(nextOrders.filter((order) =>
           ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status)
         ).map((order) => order.id))
@@ -1625,6 +1637,15 @@ export function StudentOrdersPage() {
         </div>
       )}
 
+      <div aria-live="polite">
+        {orders.filter((order) => order.status === 'READY_FOR_PICKUP' && readyNoticeIds.includes(order.id)).map((order) => (
+          <div key={order.id} className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900">
+            <span>{formatOrderToken(order)} {t('orders:tracker.status.ready')}</span>
+            <button type="button" className="min-h-11 min-w-11 rounded" aria-label={t('common:close')}
+              onClick={() => setReadyNoticeIds((ids) => ids.filter((id) => id !== order.id))}>×</button>
+          </div>
+        ))}
+      </div>
       <div className="sr-only" aria-live="polite">
         {collectedToken !== null && `${collectedToken} ${t('orders:tracker.status.collected')}`}
       </div>

@@ -215,3 +215,24 @@ export const DASHBOARD_ORDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 export function getDashboardOrderExpiry(order) {
   return Date.parse(order.placed_at) + DASHBOARD_ORDER_WINDOW_MS;
 }
+
+export const MANUAL_READINESS_DELAY_MS = 10_000;
+
+export function getManualReadinessAt(order) {
+  if (order.payment_status !== 'PAID' || !['ACCEPTED', 'PREPARING'].includes(order.status)) return NaN;
+  return Date.parse(getStatusEnteredAt(order, 'ACCEPTED')) + MANUAL_READINESS_DELAY_MS;
+}
+
+export function isReadinessTooEarly(error) {
+  return error?.code === 'P0001' && error.message?.startsWith('READINESS_TOO_EARLY:');
+}
+
+export async function retryEarlyReadiness(markReady, wait = (ms) => new Promise((resolve) => globalThis.setTimeout(resolve, ms))) {
+  let result = await markReady();
+  for (const delay of [350, 1000]) {
+    if (!isReadinessTooEarly(result?.error)) break;
+    await wait(delay);
+    result = await markReady();
+  }
+  return result;
+}

@@ -23,6 +23,21 @@
     }
   },
   "scanner": {
+    "readyShort": "लेने के लिए तैयार",
+    "preparingShort": "अभी बन रहा है",
+    "awaitingShort": "स्वीकृति का इंतज़ार",
+    "handoverAllowed": "खाना देने के बाद पुष्टि करें।",
+    "details": "विवरण",
+    "checkingShort": "क्यूआर जाँच रहे हैं…",
+    "torch": "फ़्लैशलाइट",
+    "torchFailed": "फ़्लैशलाइट नहीं बदली जा सकी।",
+    "shortErrors": {
+      "QR_INVALID": "गलत क्यूआर",
+      "QR_INVALID_SIGNATURE": "गलत क्यूआर",
+      "QR_EXPIRED": "क्यूआर की समय सीमा समाप्त",
+      "QR_WRONG_SHOP": "गलत कैंटीन",
+      "QR_ORDER_MISMATCH": "गलत ऑर्डर"
+    },
     "title": "QR स्कैन करें",
     "subtitle": "खाना देने से पहले ऑर्डर सत्यापित करने के लिए विद्यार्थी का QR कोड स्कैन करें।",
     "startCamera": "कैमरा स्कैनर शुरू करें",
