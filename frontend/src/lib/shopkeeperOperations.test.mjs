@@ -14,7 +14,6 @@ import {
   isPreparationOverdue,
   mergeOrdersWithRecovery,
   reconcileRecoveryOrders,
-  retainFocusedOrderPosition,
   sortOperationalOrders,
   splitOrdersByBusinessDate
 } from './shopkeeperOperations.js';
@@ -29,19 +28,19 @@ const order = (overrides = {}) => ({
   ...overrides
 });
 
-test('active queue includes only paid, active orders and sorts by payment-verified event', () => {
-  const old = order({ id: 'old', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] });
-  const recent = order({ id: 'recent', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] });
+test('active queue includes only paid, active orders and sorts by daily pickup token', () => {
+  const old = order({ id: 'old', customer_token_number: 1, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] });
+  const recent = order({ id: 'recent', customer_token_number: 3, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] });
   const result = getActivePaidOrders([
     recent,
-    order(),
+    order({ customer_token_number: 2 }),
     order({ id: 'unpaid', payment_status: 'UNPAID' }),
     order({ id: 'refunded', payment_status: 'REFUNDED' }),
     order({ id: 'completed', status: 'COMPLETED' }),
     old
   ]);
   assert.deepEqual(result.map((item) => item.id), ['old', 'a', 'recent']);
-  assert.equal(getQueueEnteredAt(old), '2026-12-07T09:50:00Z');
+  assert.equal(getQueueEnteredAt(old), '2026-12-07T09:59:00Z');
 });
 
 test('queue filters cover new, preparing, and ready stages without including other states', () => {
@@ -67,24 +66,41 @@ test('today and older work split by Asia/Kolkata business date without changing 
   assert.deepEqual(separated.older.map((item) => item.id), ['previous']);
 });
 
-test('new orders are prominent while preparation work keeps FIFO order', () => {
+test('status changes and later realtime arrivals do not change token queue position', () => {
   const orders = [
-    order({ id: 'new-old', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] }),
-    order({ id: 'prep-late', status: 'PREPARING', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:58:00Z' }] }),
-    order({ id: 'new-latest', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] }),
-    order({ id: 'prep-first', status: 'ACCEPTED', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:55:00Z' }] })
+    order({ id: 'new-old', customer_token_number: 3, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] }),
+    order({ id: 'prep-late', customer_token_number: 2, status: 'PREPARING', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:58:00Z' }] }),
+    order({ id: 'new-latest', customer_token_number: 4, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] }),
+    order({ id: 'prep-first', customer_token_number: 1, status: 'ACCEPTED', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:55:00Z' }] })
   ];
-  assert.deepEqual(sortOperationalOrders(orders).map((item) => item.id), ['new-latest', 'new-old', 'prep-first', 'prep-late']);
+  assert.deepEqual(sortOperationalOrders(orders).map((item) => item.id), ['prep-first', 'prep-late', 'new-old', 'new-latest']);
 });
 
-test('focused order keeps its dashboard position during realtime inserts', () => {
-  const older = { id: 'older' };
-  const focused = { id: 'focused' };
-  const later = { id: 'later' };
-  const newOrder = { id: 'new' };
-  const result = retainFocusedOrderPosition([newOrder, older, focused, later], ['older', 'focused', 'later'], 'focused');
-  assert.deepEqual(result.map((item) => item.id), ['older', 'focused', 'later', 'new']);
-  assert.deepEqual(retainFocusedOrderPosition([newOrder, older], ['older'], 'focused').map((item) => item.id), ['new', 'older']);
+test('collecting the first three of six orders leaves tokens four through six at the front', () => {
+  const orders = [6, 2, 5, 1, 4, 3].map((token) => order({
+    id: `order-${token}`,
+    customer_token_number: token,
+    token_business_date: '2026-12-07',
+    shop_id: 'shop-a',
+    status: token === 1 ? 'PREPARING' : token === 2 ? 'ACCEPTED' : token === 3 ? 'READY_FOR_PICKUP' : 'NEW'
+  }));
+  assert.deepEqual(getActivePaidOrders(orders).map((item) => item.customer_token_number), [1, 2, 3, 4, 5, 6]);
+  const collected = orders.map((item) => item.customer_token_number <= 3 ? { ...item, status: 'COMPLETED' } : item);
+  assert.deepEqual(getActivePaidOrders(collected).map((item) => item.customer_token_number), [4, 5, 6]);
+  const cancelled = collected.map((item) => item.customer_token_number === 4 ? { ...item, status: 'CANCELLED' } : item);
+  assert.deepEqual(getActivePaidOrders(cancelled).map((item) => item.customer_token_number), [5, 6]);
+  const refunded = cancelled.map((item) => item.customer_token_number === 5 ? { ...item, payment_status: 'REFUNDED' } : item);
+  assert.deepEqual(getActivePaidOrders(refunded).map((item) => item.customer_token_number), [6]);
+});
+
+test('previous-day unfinished orders precede reset tokens and shop sequences remain distinct', () => {
+  const orders = [
+    order({ id: 'today-b', shop_id: 'shop-b', token_business_date: '2026-12-07', customer_token_number: 1 }),
+    order({ id: 'today-a', shop_id: 'shop-a', token_business_date: '2026-12-07', customer_token_number: 1 }),
+    order({ id: 'older', shop_id: 'shop-a', token_business_date: '2026-12-06', customer_token_number: 8 }),
+    order({ id: 'today-a-two', shop_id: 'shop-a', token_business_date: '2026-12-07', customer_token_number: 2 })
+  ];
+  assert.deepEqual(getActivePaidOrders(orders).map((item) => item.id), ['older', 'today-a', 'today-a-two', 'today-b']);
 });
 
 test('wait labels use readable time units and prep summary excludes paid orders not needing preparation', () => {

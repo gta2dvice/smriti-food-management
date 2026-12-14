@@ -44,26 +44,25 @@ export function splitOrdersByBusinessDate(orders = [], today = getIndiaBusinessD
 }
 
 export function sortOperationalOrders(orders = []) {
-  const statusRank = (order) => order.status === 'NEW' ? 0 : (order.status === 'READY_FOR_PICKUP' ? 2 : 1);
+  const tokenNumber = (order) => {
+    const value = Number(order?.customer_token_number);
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  };
   return [...orders].sort((a, b) => {
-    const rankDifference = statusRank(a) - statusRank(b);
-    if (rankDifference) return rankDifference;
-    const aTime = Date.parse(getQueueEnteredAt(a) || '');
-    const bTime = Date.parse(getQueueEnteredAt(b) || '');
-    const difference = (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
-    if (a.status === 'NEW') return -difference || String(a.id).localeCompare(String(b.id));
-    return difference || String(a.id).localeCompare(String(b.id));
+    const dateDifference = String(getOrderBusinessDate(a) || '9999-12-31')
+      .localeCompare(String(getOrderBusinessDate(b) || '9999-12-31'));
+    if (dateDifference) return dateDifference;
+    // The dashboard is shop-scoped; this keeps repeated daily tokens from
+    // separate shops deterministic if a mixed list is ever supplied.
+    const shopDifference = String(a.shop_id || '').localeCompare(String(b.shop_id || ''));
+    if (shopDifference) return shopDifference;
+    const aToken = tokenNumber(a);
+    const bToken = tokenNumber(b);
+    if (aToken !== null && bToken !== null && aToken !== bToken) return aToken - bToken;
+    if (aToken === null && bToken !== null) return 1;
+    if (bToken === null && aToken !== null) return -1;
+    return String(a.id).localeCompare(String(b.id));
   });
-}
-
-export function retainFocusedOrderPosition(sortedOrders = [], previousIds = [], focusedId = null) {
-  const currentIds = new Set(sortedOrders.map((order) => order.id));
-  if (!focusedId || !currentIds.has(focusedId)) return [...sortedOrders];
-  const preservedIds = previousIds.filter((id) => currentIds.has(id));
-  const preserved = new Set(preservedIds);
-  const appendedIds = sortedOrders.map((order) => order.id).filter((id) => !preserved.has(id));
-  const byId = new Map(sortedOrders.map((order) => [order.id, order]));
-  return [...preservedIds, ...appendedIds].map((id) => byId.get(id));
 }
 
 export function getHumanWaitTime(order, now = Date.now()) {
@@ -178,18 +177,14 @@ export function getQueueEnteredAt(order) {
 }
 
 export function getActivePaidOrders(orders = [], filter = 'ALL') {
-  return orders
+  return sortOperationalOrders(orders
     .filter((order) => order.payment_status === 'PAID' && ACTIVE_PAID_STATUSES.has(order.status))
     .filter((order) => {
       if (filter === 'NEW') return order.status === 'NEW';
       if (filter === 'PREPARING') return order.status === 'ACCEPTED' || order.status === 'PREPARING';
       if (filter === 'READY') return order.status === 'READY_FOR_PICKUP';
       return true;
-    })
-    .sort((a, b) => {
-      const timeDifference = Date.parse(getQueueEnteredAt(a) || '') - Date.parse(getQueueEnteredAt(b) || '');
-      return (Number.isNaN(timeDifference) ? 0 : timeDifference) || String(a.id).localeCompare(String(b.id));
-    });
+    }));
 }
 
 export function getElapsedQueueMinutes(order, now = Date.now()) {

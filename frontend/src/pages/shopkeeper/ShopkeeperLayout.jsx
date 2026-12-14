@@ -377,6 +377,11 @@ export default function ShopkeeperLayout() {
   ];
 
   const connectionHealthy = isOnline && realtimeStatus === 'SUBSCRIBED';
+  const connectionLabel = !isOnline
+    ? t('shopkeeper:dashboard.connectionOffline')
+    : connectionHealthy
+      ? t('shopkeeper:dashboard.connectionLive')
+      : t('shopkeeper:dashboard.connectionConnecting');
   const alertsEnabled = soundEnabled || voiceEnabled;
   const alertPlaybackActive = alertsEnabled && audioUnlocked;
 
@@ -391,15 +396,19 @@ export default function ShopkeeperLayout() {
                 {authorizedAssignments.map((assignment) => <option key={assignment.id} value={assignment.shop_id}>{getLocalizedText(assignment.shops, 'name_en', 'name_hi', i18n.language)}</option>)}
               </select>
             ) : <span className="truncate text-sm font-bold text-stone-950">{shopName || t('common:appName')}</span>}
+            <span role="status" className={`inline-flex w-fit max-w-full items-center gap-1 truncate text-xs font-semibold ${connectionHealthy ? 'text-emerald-800' : isOnline ? 'text-amber-800' : 'text-red-800'}`}>
+              <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${connectionHealthy ? 'bg-emerald-600' : isOnline ? 'bg-amber-600' : 'bg-red-600'}`} />
+              {connectionLabel}
+            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-            <button type="button" onClick={toggleSoundAlerts} aria-label={alertPlaybackActive ? t('shopkeeper:actions.muteAlerts') : t('shopkeeper:actions.enableAlerts')} title={alertPlaybackActive ? t('shopkeeper:actions.muteAlerts') : t('shopkeeper:actions.enableAlerts')} className={`inline-flex h-11 w-11 items-center justify-center rounded-lg border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${alertPlaybackActive ? 'border-emerald-800 bg-emerald-800 text-white' : 'border-stone-300 bg-white text-stone-800'}`}>
+            <button type="button" onClick={toggleSoundAlerts} aria-label={alertPlaybackActive ? t('shopkeeper:actions.muteAlerts') : t('shopkeeper:actions.enableAlerts')} title={alertPlaybackActive ? t('shopkeeper:actions.muteAlerts') : t('shopkeeper:actions.enableAlerts')} className={`inline-flex h-12 w-12 items-center justify-center rounded-lg border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${alertPlaybackActive ? 'border-emerald-800 bg-emerald-800 text-white' : 'border-stone-300 bg-white text-stone-800'}`}>
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{alertPlaybackActive ? <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/><path d="M20 5l1.5-1.5"/></> : <><path d="M18 9a6 6 0 0 0-10.5-4M6 9c0 7-3 7-3 9h11M10 21h4"/><path d="m3 3 18 18"/></>}</svg>
             </button>
-            <LanguageSwitcher compact className="h-11 w-11 border border-stone-300" />
-            <ThemeSwitcher />
-            <Link to="/shopkeeper/account" aria-label={t('shopkeeper:profile.myProfile')} title={t('shopkeeper:profile.myProfile')} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
+            <LanguageSwitcher iconOnly className="!h-12 !w-12 !min-h-12 !min-w-12 border border-stone-300" />
+            <ThemeSwitcher largeTouchTarget />
+            <Link to="/shopkeeper/account" aria-label={t('shopkeeper:profile.myProfile')} title={t('shopkeeper:profile.myProfile')} className="inline-flex h-12 w-12 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-3.4 3.2-5.5 7-5.5s6.5 2.1 7 5.5"/></svg>
             </Link>
           </div>
@@ -467,7 +476,7 @@ export default function ShopkeeperLayout() {
             to={item.to}
             end={item.end}
             className={({ isActive }) =>
-              `flex min-h-[60px] flex-col items-center justify-center gap-1 px-1 text-center text-[11px] font-bold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-700 sm:min-h-16 sm:text-xs ${
+              `flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-center text-xs font-bold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-700 ${
                 isActive ? 'bg-emerald-50 text-emerald-900' : 'text-stone-600 hover:bg-stone-50'
               }`
             }

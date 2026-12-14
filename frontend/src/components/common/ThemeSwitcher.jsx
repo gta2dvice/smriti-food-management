@@ -2,14 +2,14 @@ import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../contexts/ThemeContext.jsx';
 
-export default function ThemeSwitcher() {
+export default function ThemeSwitcher({ largeTouchTarget = false }) {
   const { t } = useTranslation('common');
   const { preference, resolvedTheme, setThemePreference } = useTheme();
   const id = useId();
 
   return (
     <div
-      className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-stone-700 hover:bg-stone-100 focus-within:ring-2 focus-within:ring-emerald-700"
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-lg text-stone-700 hover:bg-stone-100 focus-within:ring-2 focus-within:ring-emerald-700 ${largeTouchTarget ? 'h-12 w-12' : 'h-11 w-11'}`}
       title={`${t('appearance.label')}: ${t(`appearance.${preference}`)}`}
     >
       <label htmlFor={id} className="sr-only">{t('appearance.label')}</label>
