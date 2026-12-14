@@ -303,7 +303,7 @@ DECLARE
   v_user public.users;
   v_payment public.payments;
   v_order public.orders;
-  v_expiry TIMESTAMPTZ := NOW() + INTERVAL '15 minutes';
+  v_expiry TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_user FROM public.users WHERE id = p_student_id FOR SHARE;
   IF NOT FOUND OR NOT v_user.is_active OR v_user.role <> 'STUDENT'::public.user_role THEN
@@ -317,10 +317,17 @@ BEGIN
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND OR v_order.student_id <> p_student_id
      OR v_order.status <> 'PENDING_PAYMENT'::public.order_status
-     OR v_order.payment_status NOT IN ('FAILED'::public.payment_status, 'INITIATED'::public.payment_status)
+     OR v_order.payment_status NOT IN ('UNPAID'::public.payment_status, 'FAILED'::public.payment_status, 'INITIATED'::public.payment_status)
      OR v_payment.status NOT IN ('FAILED'::public.payment_status, 'INITIATED'::public.payment_status)
      OR v_payment.currency <> 'INR' OR v_payment.amount_paise <> v_order.total_paise THEN
     RAISE EXCEPTION 'Payment retry is unavailable';
+  END IF;
+
+  -- Reopen only within the original Cashfree checkout window. Extending a
+  -- local stock hold cannot extend the already-created provider session.
+  v_expiry := v_order.checkout_expires_at;
+  IF v_expiry IS NULL OR v_expiry <= NOW() THEN
+    RAISE EXCEPTION 'Checkout has expired';
   END IF;
 
   IF NOT public.ensure_order_inventory_allocations(v_order.id, v_expiry) THEN
@@ -332,7 +339,7 @@ BEGIN
   WHERE id = v_payment.id;
   UPDATE public.orders
   SET payment_status = 'INITIATED'::public.payment_status,
-      checkout_expires_at = v_expiry, updated_at = NOW()
+      updated_at = NOW()
   WHERE id = v_order.id;
   RETURN TRUE;
 END;
@@ -367,7 +374,8 @@ BEGIN
   END IF;
   FOR v_attempt IN SELECT value FROM jsonb_array_elements(p_provider_attempts)
   LOOP
-    IF upper(COALESCE(v_attempt ->> 'payment_status', '')) NOT IN ('FAILED', 'USER_DROPPED') THEN
+    IF upper(COALESCE(v_attempt ->> 'payment_status', '')) NOT IN
+       ('FAILED', 'USER_DROPPED', 'NOT_ATTEMPTED', 'VOID', 'CANCELLED') THEN
       RETURN jsonb_build_object('finalized', FALSE, 'reason', 'payment_attempt_unresolved');
     END IF;
   END LOOP;
@@ -389,7 +397,8 @@ BEGIN
      OR EXISTS (
        SELECT 1 FROM public.payment_webhook_events e
        WHERE e.provider_order_id = p_provider_order_id
-         AND e.event_type IN ('PAYMENT_SUCCESS_WEBHOOK', 'VERIFY_SUCCESS', 'RECONCILE_SUCCESS')
+         AND e.event_type IN ('PAYMENT_SUCCESS_WEBHOOK', 'VERIFY_SUCCESS', 'RECONCILE_SUCCESS',
+                              'INITIATE_VERIFY_SUCCESS', 'RETRY_VERIFY_SUCCESS')
          AND e.processing_status IN ('PROCESSED', 'RECEIVED')
      ) THEN
     RETURN jsonb_build_object('finalized', FALSE, 'reason', 'successful_payment_requires_verification');

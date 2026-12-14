@@ -81,6 +81,8 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: 'WEBHOOK_PROCESSING_FAILED' }, 500);
       }
 
+      // The paid-order trigger and existing email dispatcher handle pickup
+      // tickets without delaying Cashfree's webhook acknowledgement.
       return jsonResponse({ ok: true, result: data }, 200);
     }
 

@@ -79,6 +79,7 @@ BEGIN
       'customer_token_number', v_order.customer_token_number,
       'token_business_date', v_order.token_business_date,
       'status', v_order.status,
+      'preparation_due_at', v_order.preparation_due_at,
       'payment_status', v_order.payment_status,
       'total_paise', v_order.total_paise,
       'placed_at', v_order.placed_at,

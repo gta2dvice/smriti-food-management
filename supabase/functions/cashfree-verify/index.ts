@@ -33,6 +33,9 @@ Deno.serve(async (req: Request) => {
       .eq('order_id', order.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
     if (paymentError) return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'Payment status could not be loaded.' }, 503);
     if (!payment) return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'This checkout has no verified payment session yet.' }, 503);
+    if (payment.amount_paise !== order.total_paise || payment.currency !== 'INR') {
+      return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'This checkout needs payment review before it can change.' }, 503);
+    }
 
     const cfClientId = Deno.env.get('CASHFREE_APP_ID');
     const cfClientSecret = Deno.env.get('CASHFREE_SECRET_KEY');
@@ -75,6 +78,9 @@ Deno.serve(async (req: Request) => {
       if (error || data?.rejected) {
         return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'Payment was not applied. Please check Orders again.' }, 500);
       }
+      // The paid-order trigger queues its ticket; the existing pg_cron email
+      // dispatcher sends it independently. Email latency must not hold up a
+      // verified payment response.
     } else if (evidence.attemptState === 'PENDING') {
       const pending = evidence.payments.find((entry: any) => String(entry?.payment_status || '').toUpperCase() === 'PENDING');
       const verified = validateCashfreePayment({
@@ -129,11 +135,30 @@ Deno.serve(async (req: Request) => {
       .select('status, payment_status').eq('id', order.id).single();
     if (freshError || !freshOrder) return jsonResponse({ error: 'ORDER_REFRESH_FAILED' }, 500);
 
+    const continueAvailable = !checkoutFinalized && freshOrder.status === 'PENDING_PAYMENT' &&
+      ['UNPAID', 'INITIATED', 'FAILED'].includes(freshOrder.payment_status) &&
+      isCashfreeOrderRetryable(evidence.order, evidence.attemptState) && !evidence.terminationRequested;
+    const checkoutState = freshOrder.payment_status === 'PAID'
+      ? 'PAID'
+      : ['REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'].includes(freshOrder.payment_status)
+      ? 'REFUND'
+      : freshOrder.status === 'CANCELLED' || checkoutFinalized
+      ? (String(evidence.order.order_status).toUpperCase() === 'EXPIRED' ? 'EXPIRED' : 'CANCELLED')
+      : evidence.attemptState === 'PENDING'
+      ? 'PROCESSING'
+      : evidence.attemptState === 'FAILED'
+      ? 'FAILED'
+      : evidence.attemptState === 'NO_ATTEMPTS' && String(evidence.order.order_status).toUpperCase() === 'ACTIVE'
+      ? 'UNPAID'
+      : 'UNAVAILABLE';
+
     return jsonResponse({
       order_status: freshOrder.status,
       payment_status: freshOrder.payment_status,
-      retry_available: !checkoutFinalized && order.status === 'PENDING_PAYMENT' &&
-        isCashfreeOrderRetryable(evidence.order, evidence.attemptState) && !evidence.terminationRequested,
+      checkout_state: checkoutState,
+      continue_available: continueAvailable,
+      cancel_available: continueAvailable,
+      retry_available: continueAvailable,
       checkout_finalized: checkoutFinalized
     }, 200);
   } catch (err) {

@@ -61,6 +61,32 @@
     "retry": "फिर से प्रयास करें",
     "clearFilters": "खोज और फ़िल्टर हटाएं"
   },
+  "home": {
+    "title": "होम",
+    "subtitle": "कैंपस ब्रेक के लिए कुछ स्वादिष्ट चुनें।",
+    "greeting": {
+      "morning": "सुप्रभात{{name}}!",
+      "afternoon": "शुभ दोपहर{{name}}!",
+      "evening": "शुभ संध्या{{name}}!",
+      "night": "शुभ रात्रि{{name}}!"
+    },
+    "activeOrder": "आपका सक्रिय ऑर्डर",
+    "activeOrdersTitle": "आपके सक्रिय ऑर्डर",
+    "activeOrdersCount": "{{count}} ऑर्डर",
+    "viewAllOrders": "सभी ऑर्डर देखें",
+    "openOrderTracker": "ऑर्डर {{token}} की स्थिति खोलें",
+    "qrShortcut": "ऑर्डर {{token}} का पिकअप QR दिखाएँ",
+    "trackOrder": "ऑर्डर ट्रैक करें",
+    "ordersUnavailable": "ऑर्डर की स्थिति अभी उपलब्ध नहीं है।",
+    "elapsedPreparingShort": "बीता समय: {{time}}",
+    "elapsedConfirmedShort": "पुष्टि हुई · {{time}} बीते",
+    "elapsedHours": "{{hours}} घंटे {{minutes}} मिनट",
+    "elapsedMinutes": "{{minutes}} मिनट",
+    "readyPickup": "पिकअप के लिए तैयार",
+    "workload": "कैंटीन गतिविधि",
+    "estimatedCanteenWait": "कैंटीन में अनुमानित प्रतीक्षा",
+    "moreWorkloadDetails": "काम का विवरण दिखाएँ"
+  },
   "smart": {
     "recommendedMenuItems": "सुझाए गए व्यंजन",
     "otherMenuItems": "मेनू के अन्य व्यंजन",
@@ -129,7 +155,64 @@
     "activeFilters": "सुझाव के सक्रिय फ़िल्टर",
     "timeFilter": "समय: {{time}}",
     "budgetFilter": "आइटम बजट: {{amount}}",
-    "addCombo": "चुनाव कार्ट में डालें"
+    "addCombo": "चुनाव कार्ट में डालें",
+    "bestTimeTitle": "आमतौर पर कम भीड़ का समय",
+    "bestTimeMethod": "पिछले 12 हफ्तों में सत्यापित और लिए गए ऑर्डर, 30 मिनट के समय-खंडों में।",
+    "bestTimeDisclaimer": "ये देखे गए रुझान हैं; कम प्रतीक्षा समय की गारंटी नहीं।",
+    "bestTimeInsufficient": "कम भीड़ का समय बताने के लिए अभी पर्याप्त सत्यापित इतिहास नहीं है।",
+    "bestTimeUnavailable": "पिछली कैंटीन गतिविधि अभी उपलब्ध नहीं है।",
+    "orderAgainTitle": "फिर से ऑर्डर करें",
+    "orderAgainLoading": "मौजूदा मेनू जांच रहे हैं…",
+    "orderAgainUnavailable": "वे आइटम अभी उपलब्ध नहीं हैं। आपके कार्ट में कोई बदलाव नहीं हुआ।",
+    "orderAgainError": "मौजूदा मेनू की जांच नहीं हो सकी। आपके कार्ट में कोई बदलाव नहीं हुआ।",
+    "orderAgainResult": "उपलब्ध आइटम मौजूदा कीमत पर कार्ट में जोड़ दिए गए। बदली कीमतें: {{changed}}। अनुपलब्ध: {{unavailable}}।",
+    "orderAgainStockNote": "उपलब्धता और कीमत अभी जांची गई है; चेकआउट के समय स्टॉक फिर सत्यापित होगा।",
+    "itemUnavailable": "अनुपलब्ध",
+    "moreOrderItems": "+{{count}} और",
+    "none": "कोई नहीं",
+    "weekdays": {
+      "sunday": "रविवार",
+      "monday": "सोमवार",
+      "tuesday": "मंगलवार",
+      "wednesday": "बुधवार",
+      "thursday": "गुरुवार",
+      "friday": "शुक्रवार",
+      "saturday": "शनिवार"
+    }
+  },
+  "popular": {
+    "title": "कैंपस में लोकप्रिय",
+    "basis": "सत्यापित और लिए गए ऑर्डर · पिछले 7 दिन"
+  },
+  "pairings": {
+    "title": "इसके साथ अच्छा लगेगा",
+    "subtitle": "अभी उपलब्ध मेनू आइटम के आधार पर सरल सुझाव।",
+    "combinedPrice": "दोनों {{amount}}",
+    "cartPrice": "इस आइटम के साथ कार्ट कुल {{amount}}",
+    "addItem": "आइटम जोड़ें",
+    "addPair": "जोड़ी जोड़ें"
+  },
+  "favorites": {
+    "title": "मेरी पसंद",
+    "profileHint": "सहेजे गए व्यंजन और उनकी मौजूदा उपलब्धता",
+    "save": "{{name}} को पसंद में सहेजें",
+    "remove": "{{name}} को पसंद से हटाएं",
+    "saved": "पसंदीदा सूची में जोड़ दिया गया।",
+    "removed": "पसंदीदा सूची से हटा दिया गया।",
+    "saveError": "पसंदीदा सूची अपडेट नहीं हो सकी। कृपया फिर प्रयास करें।",
+    "loadError": "आपकी पसंद अभी लोड नहीं हो सकी।",
+    "empty": "किसी मेनू आइटम को यहाँ सहेजने के लिए दिल का बटन दबाएं।",
+    "itemUnavailable": "यह आइटम अब मौजूदा मेनू में नहीं है।"
+  },
+  "notifications": {
+    "title": "ऑर्डर सूचनाएं",
+    "open": "ऑर्डर सूचनाएं, {{count}} अपठित",
+    "readyTitle": "आपका ऑर्डर तैयार है",
+    "readyBody": "पिकअप टोकन {{token}} काउंटर पर लेने के लिए तैयार है।",
+    "unread": "अपठित",
+    "empty": "ऑर्डर तैयार होने की कोई सूचना नहीं है।",
+    "enableBrowser": "ब्राउज़र अलर्ट चालू करें",
+    "permissionDenied": "ब्राउज़र अलर्ट बंद हैं। Smriti खुला रहने पर अपडेट यहाँ दिखेंगे।"
   },
   "polls": {
     "voteError": "आपका वोट सेव नहीं हो सका। फिर से कोशिश करें।",
@@ -144,6 +227,7 @@
     "noPromise": "वोट का कुल परिणाम दिखता है; व्यक्तिगत वोट इतिहास निजी रहता है।"
   },
   "nav": {
+    "home": "होम",
     "menu": "मेनू",
     "cart": "कार्ट",
     "orders": "ऑर्डर",
@@ -155,12 +239,15 @@
     "chooseCanteen": "कैंटीन चुनें",
     "changeCanteen": "कैंटीन बदलें। अभी {{shop}} चुना है",
     "categories": "खाने की श्रेणियां",
+    "showCategories": "खाने की श्रेणियाँ दिखाएँ",
+    "hideCategories": "खाने की श्रेणियाँ छिपाएँ",
     "noShops": "अभी कोई सक्रिय फ़ूड काउंटर नहीं मिला।",
     "noCategories": "अभी कोई खाने की श्रेणी प्रकाशित नहीं है।",
     "modulePending": "लाइव मेनू, कार्ट और Cashfree भुगतान मॉड्यूल 4 और 5 में सक्रिय होंगे।"
   },
   "cart": {
     "title": "आपका कार्ट",
+    "selfPickup": "खुद आकर लें",
     "empty": "आपका कार्ट खाली है।",
     "modulePending": "कार्ट और Cashfree चेकआउट मॉड्यूल 5 में सक्षम होंगे।"
   },
@@ -170,6 +257,24 @@
     "modulePending": "लाइव ऑर्डर ट्रैकिंग और पिकअप QR कोड मॉड्यूल 5 और 6 में सक्षम होंगे।"
   },
   "profile": {
+    "studentAccount": "छात्र खाता",
+    "backToProfile": "प्रोफ़ाइल",
+    "expensesHint": "भोजन पर अपना खर्च देखें",
+    "personalInfoRowHint": "नाम और मोबाइल नंबर",
+    "accountSecurity": "खाता और सुरक्षा",
+    "accountSecurityHint": "ईमेल और पासवर्ड",
+    "language": "भाषा",
+    "languageHint": "English / हिन्दी",
+    "appearance": "रंग रूप",
+    "appearanceHint": "लाइट, डार्क या सिस्टम",
+    "myOrders": "मेरे ऑर्डर",
+    "myOrdersHint": "सक्रिय ऑर्डर, पिकअप टिकट और इतिहास",
+      "expensesTitle": "मेरे खर्च",
+      "monthlyFoodSpend": "इस महीने के सत्यापित भोजन भुगतान",
+      "verifiedPaymentTotal": "किसी भी रिफंड समायोजन से पहले का भुगतान योग।",
+      "grossBeforeRefunds": "सत्यापित सकल भुगतान दिखाए गए हैं। रिफंड का विवरण उपलब्ध नहीं है, इसलिए यह शुद्ध खर्च नहीं है।",
+      "expensesUnavailable": "खर्च का इतिहास लोड नहीं हो सका।",
+      "viewSpending": "ऑर्डर का इतिहास देखें",
     "title": "मेरी प्रोफ़ाइल",
     "description": "अपनी निजी जानकारी, सुरक्षा और पसंद प्रबंधित करें।",
     "personalInfo": "निजी जानकारी",

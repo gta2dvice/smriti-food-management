@@ -254,21 +254,27 @@ export const fetchStudentMenu = fetchPublicMenu;
 
 export async function fetchPublicMenu() {
   if (!supabase) return { shops: [], categories: [], items: [], error: new Error('Supabase is not configured.') };
-
-  const result = await readCachedPublicMenu(
-    () => supabase.rpc('get_public_menu'),
-    { shops: [], categories: [], items: [] },
-    (data) => {
-      if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        throw new Error('get_public_menu returned an unexpected response shape.');
+  const controller = new window.AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 12000);
+  let result;
+  try {
+    result = await readCachedPublicMenu(
+      () => supabase.rpc('get_public_menu').abortSignal(controller.signal),
+      { shops: [], categories: [], items: [] },
+      (data) => {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new Error('get_public_menu returned an unexpected response shape.');
+        }
+        return {
+          shops: Array.isArray(data.shops) ? data.shops : [],
+          categories: Array.isArray(data.categories) ? data.categories : [],
+          items: Array.isArray(data.items) ? data.items : []
+        };
       }
-      return {
-        shops: Array.isArray(data.shops) ? data.shops : [],
-        categories: Array.isArray(data.categories) ? data.categories : [],
-        items: Array.isArray(data.items) ? data.items : []
-      };
-    }
-  );
+    );
+  } finally {
+    window.clearTimeout(timeout);
+  }
   if (result.error) console.error('[public-menu] RPC failed', { code: result.error.code || 'UNKNOWN' });
   return { ...result.data, error: result.error, stale: result.stale };
 }

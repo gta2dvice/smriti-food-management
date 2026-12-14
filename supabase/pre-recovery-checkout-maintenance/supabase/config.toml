@@ -1,0 +1,4 @@
+project_id = "smriti"
+
+[functions.cashfree-initiate]
+verify_jwt = true

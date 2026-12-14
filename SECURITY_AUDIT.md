@@ -289,3 +289,31 @@ This section supersedes the earlier checkout/SaveFood implementation status abov
 2. Run `supabase/preflight/payment_release_readiness.sql` (`READ ONLY`) against the actual target, resolve any duplicate or inconsistent ledger/allocation rows through the approved operational workflow, and verify the remote migration ledger and grants.
 3. Run `npm run test:rls` and live database/Edge Function verification for expired checkout recovery, late-payment reconciliation, SaveFood/inventory allocation, refund idempotency, and concurrent QR redemption against the isolated local or staging environment using Cashfree sandbox or deterministic provider mocks.
 4. Verify provider refund lookup behavior, secrets, webhook configuration, scheduler authentication, and email settings in the intended staging project. No production promotion is authorized until blockers 1–4 pass.
+
+## 11. Payment recovery hold and remote migration review — 2026-12-13
+
+Normal payment checkout is reported operational by the project owner. This does not establish that the newer recovery behavior is deployed or that retry, expiry recovery, refunds, and concurrent checkout handling are ready for real-money launch. Payment recovery work is paused by request; no migrations were applied and no Cashfree functions were redeployed.
+
+### Confirmed remote state
+
+- The shared Supabase project is `mhschrwrpeoagvllmkot`.
+- The remote `supabase_migrations.schema_migrations` row for version `202612120001` contains the original `automated_order_preparation` SQL statements. Those recorded statements were restored verbatim to `supabase/migrations/202612120001_automated_order_preparation.sql`; the remote migration ledger was not modified.
+- A fresh migration list reports local and remote `202612120001` as matching.
+- The remote schema contains `food_items.estimated_prep_minutes` and `orders.preparation_due_at`. Existing order triggers include inventory availability synchronization, paid-order QR issuance, pickup-ticket email queueing, and updated-at maintenance.
+- A read-only query found no duplicate rows meeting the active-checkout predicate at review time. This is a point-in-time result, not a substitute for the migration's own index-build guard.
+- The following migrations remain pending: `202612080004_savefood_surplus_offers.sql`, `202612080006_one_active_checkout_per_student.sql`, and `202612110002_checkout_payment_fulfillment_recovery.sql`. The normal ordered CLI migration workflow also has earlier pending versions (`202612080002`, `202612080003`, and `202612080005`), so an unreviewed `db push` may apply more than the payment target set.
+- The currently deployed functions were reported as `cashfree-initiate` v23, `cashfree-verify` v19, `cashfree-webhook` v20, `cashfree-refund` v18, and `reconcile-payments` v19. Local recovery sources depend on schema and RPCs not present in the remote ledger; do not deploy them separately from a reviewed schema release.
+
+### Limitations to close before real-money launch
+
+1. The deployed `cashfree-initiate` does not implement the local existing-order retry request, so Retry Payment is not remotely verified and may fail until the compatible backend code and its RPC/schema prerequisites are deployed.
+2. Checkout expiry, terminal-provider-state finalization, late successful payment handling, inventory and SaveFood reacquisition, and safe refund recovery from `202612110002` have not been applied or verified against the live database.
+3. The unique one-active-checkout index from `202612080006` is absent remotely. The point-in-time duplicate check was empty, but cross-request concurrency protection is not established by that query.
+4. The complete Cashfree sandbox lifecycle has not been verified: successful payment, cancelled attempt, retry, provider status verification, confirmed order, preparation timer, pickup QR, inventory accounting, and duplicate prevention remain test gates.
+5. No real-money test is authorized by this addendum. Before launch, rehearse the pending SQL and coordinated function release in an isolated PostgreSQL/Supabase environment, then run the complete sandbox lifecycle and an approved read-only preflight on the intended target.
+
+Preserve existing automated preparation, inventory, QR pickup, and Resend queue behavior during any future release. In particular, the recovered `202612120001` migration must remain unchanged and must not be rerun or manually restamped remotely.
+
+### Student feature continuation
+
+The current worktree already contains the previously planned student-facing Live Canteen workload, QuickBreak, Budget Mode, food polls, menu image fallbacks, and responsive/loading improvements. This payment hold made no changes to those features or the student UI. Their presence in source does not by itself confirm that every backend prerequisite is deployed or that the production rendering has been independently reverified.

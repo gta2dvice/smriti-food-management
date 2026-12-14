@@ -29,7 +29,9 @@ export default function PickupTicketEmail({ orderId, shopId }) {
   async function resend() {
     setBusy(true);
     try {
-      const { data, error } = await supabase.functions.invoke('pickup-ticket-email', { body: { order_id: orderId } });
+      const { data, error } = await supabase.functions.invoke('pickup-ticket-email', {
+        body: { order_id: orderId, resend: true }
+      });
       const result = error ? await error.context?.json?.() : data;
       setStatus(result?.status || 'UNAVAILABLE');
     } catch {

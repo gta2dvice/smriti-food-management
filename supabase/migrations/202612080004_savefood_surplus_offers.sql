@@ -256,14 +256,13 @@ GRANT EXECUTE ON FUNCTION public.end_surplus_offer(UUID) TO authenticated;
 CREATE OR REPLACE FUNCTION public.get_public_surplus_offers()
 RETURNS JSONB
 LANGUAGE plpgsql
-VOLATILE
+STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
   v_offers JSONB;
 BEGIN
-  PERFORM public.expire_surplus_offers();
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'id', so.id, 'food_item_id', fi.id, 'shop_id', so.shop_id,
     'name_en', fi.name_en, 'name_hi', fi.name_hi,
@@ -271,7 +270,7 @@ BEGIN
     'description_hi', COALESCE(NULLIF(so.description_hi, ''), fi.description_hi),
     'image_url', fi.image_url, 'original_price_paise', so.original_price_paise,
     'discounted_price_paise', so.discounted_price_paise,
-    'remaining_quantity', so.remaining_quantity,
+    'is_available', (so.remaining_quantity > 0),
     'savings_paise', so.original_price_paise - so.discounted_price_paise,
     'collection_deadline', so.collection_deadline
   ) ORDER BY so.collection_deadline, fi.name_en), '[]'::jsonb)

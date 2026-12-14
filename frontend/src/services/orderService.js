@@ -1,5 +1,6 @@
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
 import { savePaymentCartSnapshot, savePendingPaymentOrderId } from '../lib/paymentReturn.js';
+import { paymentResponseData } from '../lib/paymentRecoveryResponse.js';
 
 let cashfreeInstance = null;
 
@@ -49,18 +50,21 @@ export async function initiateCheckoutAndPay({
   counterId = null,
   items,
   specialInstructions = '',
-  studentId = ''
+  studentId = '',
+  replaceOrderId = ''
 }) {
   if (!supabase) return { error: new Error('Supabase not configured') };
 
-  const { data, error } = await supabase.functions.invoke('cashfree-initiate', {
+  const { data: responseData, error } = await supabase.functions.invoke('cashfree-initiate', {
     body: {
       shop_id: shopId,
       counter_id: counterId,
       items: items.map((i) => ({ food_item_id: i.id, quantity: i.quantity })),
-      special_instructions: specialInstructions
+      special_instructions: specialInstructions,
+      ...(replaceOrderId ? { replace_order_id: replaceOrderId } : {})
     }
   });
+  const data = await paymentResponseData(responseData, error);
 
   if (!error && data?.existing_order && data?.order_id) {
     savePendingPaymentOrderId(data.order_id);
@@ -83,12 +87,17 @@ export async function initiateCheckoutAndPay({
   return { data };
 }
 
-/** Reopens Cashfree for a server-verified failed attempt on the existing order. */
-export async function retryCheckoutPayment(orderId) {
+/** Reopens the existing Cashfree order only after the server checks its provider state. */
+export async function continueCheckoutPayment(orderId) {
   if (!supabase) return { error: new Error('Supabase not configured') };
-  const { data, error } = await supabase.functions.invoke('cashfree-initiate', {
+  const { data: responseData, error } = await supabase.functions.invoke('cashfree-initiate', {
     body: { order_id: orderId }
   });
+  const data = await paymentResponseData(responseData, error);
+  if (!error && data?.existing_order && data?.order_id === orderId && data?.payment_status === 'PAID') {
+    savePendingPaymentOrderId(orderId);
+    return { data, error: null };
+  }
   if (error || data?.error || !data?.payment_session_id || data?.order_id !== orderId) {
     return {
       error: new Error(data?.message || error?.message || 'Unable to retry this payment.'),
@@ -101,11 +110,53 @@ export async function retryCheckoutPayment(orderId) {
   return { data };
 }
 
+/** Cancels an unpaid checkout only after the Edge Function confirms provider safety. */
+export async function cancelPendingCheckout(orderId) {
+  if (!supabase) return { error: new Error('Supabase not configured') };
+  const { data: responseData, error } = await supabase.functions.invoke('cashfree-initiate', {
+    body: { cancel_order_id: orderId }
+  });
+  const data = await paymentResponseData(responseData, error);
+  return {
+    data,
+    error: error || (data?.error ? new Error('Unable to cancel checkout safely.') : null)
+  };
+}
+
+// An expired checkout may require a provider lookup, safe termination and a
+// second lookup before the server can release its reservation.
+const PAYMENT_VERIFY_TIMEOUT_MS = 30000;
+
 export async function verifyOrderPayment(orderId) {
   if (!supabase) return { error: new Error('Supabase not configured') };
-  return supabase.functions.invoke('cashfree-verify', {
-    body: { order_id: orderId }
-  });
+  const controller = new globalThis.AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), PAYMENT_VERIFY_TIMEOUT_MS);
+  let verification;
+  try {
+    verification = await supabase.functions.invoke('cashfree-verify', {
+      body: { order_id: orderId },
+      signal: controller.signal
+    });
+  } catch (error) {
+    verification = { data: null, error };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+  if (controller.signal.aborted) {
+    const timeoutError = new Error('Payment status request timed out.');
+    timeoutError.code = 'PAYMENT_CHECK_TIMEOUT';
+    return { data: null, error: timeoutError };
+  }
+  // Process the owner's email queue only after the server verifier reports
+  // PAID. The Edge Function derives the recipient from confirmed Auth data and
+  // independently checks ownership, verified payment, shop flag and active QR.
+  // An email outage must never change the payment verification result.
+  if (!verification.error && verification.data?.payment_status === 'PAID') {
+    void supabase.functions.invoke('pickup-ticket-email', {
+      body: { order_id: orderId }
+    }).catch(() => {});
+  }
+  return verification;
 }
 
 export async function cancelStudentOrder(orderId, reason = 'Cancelled by student') {
@@ -116,7 +167,20 @@ export async function cancelStudentOrder(orderId, reason = 'Cancelled by student
   });
 }
 
-export async function fetchStudentOrders(studentId) {
+/** Owner-scoped checkout guard; the server remains authoritative for order creation. */
+export async function findActiveStudentCheckout(studentId) {
+  if (!supabase || !studentId) return { data: null, error: new Error('Student session is unavailable') };
+  return supabase.from('orders')
+    .select('id, shop_id, status, payment_status, total_paise, order_items(food_item_id, quantity)')
+    .eq('student_id', studentId)
+    .eq('status', 'PENDING_PAYMENT')
+    .in('payment_status', ['UNPAID', 'INITIATED', 'PENDING', 'FAILED'])
+    .order('placed_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+}
+
+export async function fetchStudentOrders(studentId, { signal } = {}) {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured') };
   if (!studentId) return { data: null, error: new Error('Student account is unavailable') };
 
@@ -126,7 +190,8 @@ export async function fetchStudentOrders(studentId) {
       .from('orders')
       .select('*, shops(name_en, name_hi), order_items(*), order_events(*)')
       .eq('student_id', studentId)
-      .order('placed_at', { ascending: false });
+      .order('placed_at', { ascending: false })
+      .abortSignal(signal);
   } catch (error) {
     console.error('[orders] Student order retrieval threw unexpectedly', sanitizedOrderDiagnostic(error));
     return { data: null, error };
@@ -150,7 +215,8 @@ export async function fetchStudentOrders(studentId) {
     ratingResult = await supabase
       .from('order_ratings')
       .select('id, order_id, rating, feedback, created_at')
-      .in('order_id', orderIds);
+      .in('order_id', orderIds)
+      .abortSignal(signal);
   } catch (error) {
     console.warn('[orders] Optional order ratings request threw', sanitizedOrderDiagnostic(error));
     return {

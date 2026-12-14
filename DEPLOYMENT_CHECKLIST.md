@@ -71,7 +71,7 @@ The affected functions use these server-only secrets:
 - Required for Cashfree payment flow: `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV`, `APP_PUBLIC_URL`.
 - Required for signed webhook validation: `CASHFREE_WEBHOOK_SECRET` (the handler currently supports the existing Cashfree secret fallback; verify the configured webhook signing key separately).
 - Required for scheduled reconciliation: `RECONCILE_CRON_SECRET` when the scheduler uses the cron-secret route. Otherwise the handler requires an authenticated Super Admin.
-- Existing QR and ticket flows: retain `QR_SIGNING_SECRET`; `PICKUP_EMAIL_RESEND_KEY`, `PICKUP_EMAIL_FROM`, and `APP_PUBLIC_URL` enable the existing Resend worker.
+- Existing QR flow: retain `QR_SIGNING_SECRET`. The controlled email test is off unless the server-side `PICKUP_EMAIL_TEST_ENABLED=true` switch, fixed `PICKUP_EMAIL_TEST_RECIPIENT`, `PICKUP_EMAIL_RESEND_KEY`, `QR_SIGNING_SECRET`, `APP_PUBLIC_URL`, and exact `PICKUP_EMAIL_TEST_ORDER_ID` / `PICKUP_EMAIL_TEST_STUDENT_ID` allowlist are configured. `PICKUP_EMAIL_FROM` is optional and defaults to `Smriti <onboarding@resend.dev>`. The scoped test worker claims only that order/account pair. Keep the switch off except during the approved test window. `APP_PUBLIC_URL` also builds Cashfree return URLs, so do not change it for email.
 
 Check secret *names* from an authenticated shell without printing values:
 
@@ -79,7 +79,7 @@ Check secret *names* from an authenticated shell without printing values:
 npx supabase secrets list --project-ref $ProjectRef
 ```
 
-Set or rotate secret values through the approved Supabase Dashboard secret form or an approved secret manager; do not paste values into Git, `VITE_*`, command history, build logs or this report. Keep pickup email disabled by leaving its Resend settings absent until the sending domain and sender have been verified and the release owner approves email enablement. Do not run the email worker against real queued customers during tests.
+Set or rotate secret values through the approved Supabase Dashboard secret form or an approved secret manager; do not paste values into Git, `VITE_*`, command history, build logs or this report. Keep pickup email disabled until the controlled test is approved. The test can use Resend's `onboarding@resend.dev` sender if its recipient restriction permits the configured test inbox; a verified sending domain is optional. Do not run the email worker against unrelated customer orders.
 
 Cashfree settings must match the selected environment. Confirm payment status, order expiry, refund lookup and webhook event versions in the Cashfree dashboard/sandbox. Do not test through production credentials.
 
@@ -117,7 +117,7 @@ Verify function logs show only result codes/counters, never request secrets, pay
 
 ## 8. Configure transactional email only after separate approval
 
-Keep email disabled by default. After a verified sender domain and a dedicated least-privilege Resend API key are approved, add `PICKUP_EMAIL_RESEND_KEY` and `PICKUP_EMAIL_FROM` in Supabase Dashboard → Project Settings → Edge Functions → Secrets. Verify the configured sender is authorized and `APP_PUBLIC_URL` is the intended HTTPS origin. Confirm queue idempotency and failure behavior with a mocked provider or isolated test recipient before enabling any production queue delivery. No real customer email should be used during release testing.
+Keep `PICKUP_EMAIL_TEST_ENABLED=false` except during the approved single-order test. For the isolated email release, apply only `202612080009_pickup_ticket_email.sql` and `202612120002_pickup_ticket_email_test_allowlist.sql` by the procedure in [LOCAL_PICKUP_EMAIL_TESTING.md](supabase/LOCAL_PICKUP_EMAIL_TESTING.md); do not run `db push` or deploy the local payment-recovery functions. Deploy only `pickup-ticket-email`. The sender requires a fixed test recipient and exact order/student UUID pair, and cannot claim another customer's queue row. Anyone with the test inbox can present the QR until it expires or is redeemed.
 
 ## 9. Build, commit and push after review
 

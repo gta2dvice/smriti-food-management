@@ -461,8 +461,11 @@
 
   "functions": {
     // External providers and scheduled jobs authenticate in their handlers using
-    // Cashfree signatures or RECONCILE_CRON_SECRET. User-facing functions retain
-    // Supabase's default JWT gate.
+    // Cashfree signatures or RECONCILE_CRON_SECRET. pickup-ticket-email verifies
+    // student JWTs in-handler and a separate server secret for its cron route.
+    "pickup-ticket-email": {
+      "verify_jwt": false
+    },
     "cashfree-webhook": {
       "verify_jwt": false
     },

@@ -1,13 +1,15 @@
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCart } from '../../contexts/CartContext.jsx';
 import { formatCurrencyPaise } from '../../i18n/formatters.js';
 import { clearAuthReturnPath } from '../../lib/authNavigation.js';
 import DisplayPreferences from '../common/DisplayPreferences.jsx';
+import StudentNotificationCenter from './StudentNotificationCenter.jsx';
 
 function HeaderIcon({ name, className = 'h-4 w-4' }) {
   const paths = {
+    home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" /></>,
     menu: <><path d="M4 5h16M4 10h16M4 15h16M4 20h16" /></>,
     orders: <><path d="M7 3h10a2 2 0 0 1 2 2v16l-7-3-7 3V5a2 2 0 0 1 2-2Z" /><path d="M9 8h6M9 12h6" /></>,
     profile: <><circle cx="12" cy="8" r="3.5" /><path d="M5 21a7 7 0 0 1 14 0" /></>,
@@ -30,10 +32,11 @@ function navClass(isActive) {
   }`;
 }
 
-export default function StudentSiteHeader() {
+export default function StudentSiteHeader({ activeSection }) {
   const { t, i18n } = useTranslation(['student', 'common', 'orders']);
   const { profile } = useAuth();
   const { totals } = useCart();
+  const location = useLocation();
 
   return (
     <header className="sticky top-0 z-30 border-b border-stone-200 bg-white">
@@ -57,17 +60,17 @@ export default function StudentSiteHeader() {
               <HeaderIcon name="signIn" className="h-5 w-5" />
             </Link>
           )}
+          <StudentNotificationCenter />
           <DisplayPreferences iconOnly />
         </div>
 
         <nav aria-label={t('student:public.navigation')} className="hidden items-center justify-end gap-1 lg:flex">
-          <NavLink to="/" end className={({ isActive }) => navClass(isActive)}>
+          <NavLink to="/#student-home" end={false} className={({ isActive }) => navClass(activeSection ? location.pathname === '/' && activeSection === 'home' : isActive && location.hash !== '#student-menu')}>
+            <HeaderIcon name="home" /><span>{t('student:nav.home')}</span>
+          </NavLink>
+          <NavLink to="/#student-menu" className={({ isActive }) => navClass(activeSection ? location.pathname === '/' && activeSection === 'menu' : isActive && location.hash === '#student-menu')}>
             <HeaderIcon name="menu" />
             <span>{t('student:nav.menu')}</span>
-          </NavLink>
-          <NavLink to="/student/orders" className={({ isActive }) => navClass(isActive)}>
-            <HeaderIcon name="orders" />
-            <span>{t('student:nav.orders')}</span>
           </NavLink>
           <NavLink
             to="/cart"
@@ -78,12 +81,12 @@ export default function StudentSiteHeader() {
             <span>{t('student:nav.cart')}</span>
             {totals.itemCount > 0 && <span className="rounded-md bg-white/15 px-2 py-0.5">{totals.itemCount} · {formatCurrencyPaise(totals.totalPaise, i18n.language)}</span>}
           </NavLink>
-          <NavLink to="/student/profile" className={({ isActive }) => navClass(isActive)}>
+          <NavLink to="/student/profile" className={({ isActive }) => navClass(isActive || location.pathname === '/student/orders')}>
             <HeaderIcon name="profile" />
             <span>{t('student:nav.profile')}</span>
           </NavLink>
         </nav>
-        <div className="hidden lg:block"><DisplayPreferences iconOnly /></div>
+        <div className="hidden items-center gap-2 lg:flex"><StudentNotificationCenter /><DisplayPreferences iconOnly /></div>
       </div>
     </header>
   );

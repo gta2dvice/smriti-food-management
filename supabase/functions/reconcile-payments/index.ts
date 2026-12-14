@@ -1,6 +1,5 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { createServiceClient, HttpAuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { sendQueuedTicketEmails } from '../_shared/ticketEmail.ts';
 import { CASHFREE_API_VERSION, cashfreeAmountToPaise, getCashfreeBaseUrl, validateCashfreePayment } from '../_shared/cashfree.mjs';
 import {
   isCashfreeOrderRetryable,
@@ -185,10 +184,8 @@ Deno.serve(async (req: Request) => {
     const { error: surplusExpiryError } = await adminClient.rpc('expire_surplus_offers');
     if (releaseError || surplusExpiryError) counters.failed += 1;
 
-    await sendQueuedTicketEmails(adminClient).catch(() => {
-      console.warn('Pickup email queue processing failed');
-    });
-
+    // Pickup emails are queued by the paid-order trigger and sent by the
+    // separate dispatcher so reconciliation is not blocked by Resend latency.
     return jsonResponse({
       ok: counters.failed === 0,
       reconciled_payments: counters.reconciled,

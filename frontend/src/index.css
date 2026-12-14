@@ -41,6 +41,18 @@
   --smriti-card-shadow: 0 1px 2px rgb(0 0 0 / 20%);
 }
 
+.student-greeting {
+  color: #123d31;
+  background: #e4f1e8;
+}
+.student-greeting-afternoon { background: #fff0d9; }
+.student-greeting-evening { background: #f5e5dc; }
+.student-greeting-night { color: #e6edf7; background: #243345; }
+html[data-theme="dark"] .student-greeting { color: #e6f4ed; background: #20392f; }
+html[data-theme="dark"] .student-greeting-afternoon { background: #47391f; }
+html[data-theme="dark"] .student-greeting-evening { background: #49302b; }
+html[data-theme="dark"] .student-greeting-night { background: #243345; }
+
 @layer base {
   *,
   *::before,

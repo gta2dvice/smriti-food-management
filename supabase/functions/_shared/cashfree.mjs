@@ -74,10 +74,13 @@ export function validateCashfreePayment({ payment, expectedProviderOrderId, prov
 
 export function classifyCashfreeAttempts(payments) {
   if (!Array.isArray(payments)) return 'UNKNOWN';
-  if (payments.some((entry) => String(entry?.payment_status || '').toUpperCase() === 'SUCCESS')) return 'SUCCESS';
-  if (payments.some((entry) => String(entry?.payment_status || '').toUpperCase() === 'PENDING')) return 'PENDING';
-  if (payments.every((entry) => ['FAILED', 'USER_DROPPED'].includes(String(entry?.payment_status || '').toUpperCase()))) {
-    return payments.length ? 'FAILED' : 'NO_ATTEMPTS';
+  const statuses = payments.map((entry) => String(entry?.payment_status || '').toUpperCase());
+  if (statuses.includes('SUCCESS')) return 'SUCCESS';
+  if (statuses.includes('PENDING')) return 'PENDING';
+  if (statuses.every((status) =>
+    ['FAILED', 'USER_DROPPED', 'NOT_ATTEMPTED', 'VOID', 'CANCELLED']
+      .includes(status))) {
+    return statuses.some((status) => status !== 'NOT_ATTEMPTED') ? 'FAILED' : 'NO_ATTEMPTS';
   }
   return 'UNKNOWN';
 }

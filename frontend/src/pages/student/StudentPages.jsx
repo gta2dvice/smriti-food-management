@@ -1,5 +1,4 @@
 import StudentMenuShortcuts from '../../components/student/StudentMenuShortcuts.jsx';
-import PickupTicketEmail from '../../components/student/PickupTicketEmail.jsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -15,11 +14,13 @@ import LoadingState from '../../components/common/LoadingState.jsx';
 import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, subscribeToMenuUpdates, voteFoodPoll } from '../../services/menuService.js';
 import { fetchOrderQrToken } from '../../services/qrService.js';
 import {
+  cancelPendingCheckout,
   cancelStudentOrder,
+  continueCheckoutPayment,
+  findActiveStudentCheckout,
   fetchStudentOrders,
   fetchMyOrderQueueEstimates,
   initiateCheckoutAndPay,
-  retryCheckoutPayment,
   submitOrderRating,
   subscribeToOrdersRealtime,
   verifyOrderPayment
@@ -38,9 +39,13 @@ import { formatOrderToken } from '../../lib/orderToken.js';
 import { isValidEmailAddress, normalizeEmailAddress } from '../../lib/accountManagement.js';
 import { splitStudentOrdersByTab } from '../../lib/studentOrderViews.js';
 import { getDemoMenuImage } from '../../lib/demoMenuImages.js';
+import { ALL_ITEMS_CATEGORY_IMAGE, getStudentCategoryImage, sortStudentMenuItems } from '../../lib/studentMenuPresentation.js';
+import { SmartFoodPairings, PopularCampusSection } from '../../components/student/StudentDiscoverySections.jsx';
+import { addStudentFavorite, fetchStudentFavorites, removeStudentFavorite } from '../../services/studentFeatureService.js';
 import { DEMO_WORKLOAD_SCENARIOS, getBudgetRecommendations, getPreparationEstimate, getQuickBreakRecommendations, withDemoPreparationTime } from '../../lib/studentRecommendations.js';
 import { mapAuthError } from '../../lib/roles.js';
-import DisplayPreferences from '../../components/common/DisplayPreferences.jsx';
+import { getStatusEnteredAt } from '../../lib/shopkeeperOperations.js';
+import { useTheme } from '../../contexts/ThemeContext.jsx';
 
 const LOCAL_DEMO_MODE = import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_DATA === 'true';
 
@@ -200,27 +205,10 @@ function ShopSelector({ shops, selectedShopId, onSelect, language, t }) {
   );
 }
 
-const CHECKOUT_INTENT_KEY = 'smriti_checkout_intent_v1';
 const PAYMENT_VERIFY_RETRY_DELAYS_MS = [900, 1900];
 
 function waitForPaymentRetry(delayMs) {
   return new Promise((resolve) => window.setTimeout(resolve, delayMs));
-}
-
-function readCheckoutIntent() {
-  try {
-    return window.sessionStorage.getItem(CHECKOUT_INTENT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function clearCheckoutIntent() {
-  try {
-    window.sessionStorage.removeItem(CHECKOUT_INTENT_KEY);
-  } catch {
-    // Storage may be unavailable in restricted browser contexts.
-  }
 }
 
 const SHOW_STUDENT_OFFERS = false;
@@ -265,6 +253,11 @@ export function StudentMenuPage({ publicMode = false }) {
   const [selectedShopId, setSelectedShopId] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoriesOpen, setCategoriesOpen] = useState(true);
+  const [detailItem, setDetailItem] = useState(null);
+  const [favoriteIds, setFavoriteIds] = useState([]);
+  const [favoriteBusyId, setFavoriteBusyId] = useState('');
+  const [favoriteMessage, setFavoriteMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [offersLoaded, setOffersLoaded] = useState(false);
   const [menuError, setMenuError] = useState(false);
@@ -288,6 +281,68 @@ export function StudentMenuPage({ publicMode = false }) {
   const [surplusFeedback, setSurplusFeedback] = useState('');
   const isPublic = publicMode || !profile;
   const needsSurplusOffers = SHOW_STUDENT_OFFERS || cartItems.some((item) => item.surplus_offer_id);
+
+  useEffect(() => {
+    if (profile?.role !== ROLES.STUDENT || !profile.id) { setFavoriteIds([]); return undefined; }
+    let alive = true;
+    fetchStudentFavorites(profile.id).then(({ data, error }) => {
+      if (alive) {
+        setFavoriteIds(error ? [] : (data || []).map((entry) => entry.food_item_id));
+        if (error) console.warn('[student-favorites] Could not load saved items', { code: error.code || 'UNKNOWN' });
+      }
+    }).catch(() => { if (alive) setFavoriteIds([]); });
+    return () => { alive = false; };
+  }, [profile?.id, profile?.role]);
+
+  async function toggleFavorite(item) {
+    if (profile?.role !== ROLES.STUDENT) {
+      const returnTo = `${location.pathname}${location.search}${location.hash}`;
+      saveAuthReturnPath(returnTo);
+      navigate('/student/sign-in', { state: { from: returnTo } });
+      return;
+    }
+    if (favoriteBusyId) return;
+    setFavoriteBusyId(item.id);
+    setFavoriteMessage('');
+    try {
+      const exists = favoriteIds.includes(item.id);
+      const result = exists
+        ? await removeStudentFavorite(profile.id, item.id)
+        : await addStudentFavorite(profile.id, item.id);
+      if (result.error) throw result.error;
+      setFavoriteIds((current) => exists ? current.filter((id) => id !== item.id) : current.includes(item.id) ? current : [...current, item.id]);
+      setFavoriteMessage(t(exists ? 'student:favorites.removed' : 'student:favorites.saved'));
+    } catch {
+      setFavoriteMessage(t('student:favorites.saveError'));
+    } finally { setFavoriteBusyId(''); }
+  }
+
+  useEffect(() => {
+    if (!detailItem) return undefined;
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setDetailItem(null); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [detailItem]);
+
+  useEffect(() => {
+    const activateDiscovery = (event) => {
+      const feature = event.detail;
+      if (!['quickBreak', 'budget'].includes(feature)) return;
+      setOpenFeature(feature);
+      if (feature === 'quickBreak') { setBudgetChoice('none'); setCustomBudget(''); }
+      if (feature === 'budget') setQuickBreakLimit('any');
+      document.getElementById('student-menu')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    };
+    window.addEventListener('smriti:discovery-mode', activateDiscovery);
+    const updateDemoWorkload = (event) => {
+      if (['low', 'moderate', 'busy'].includes(event.detail)) setDemoWorkloadScenario(event.detail);
+    };
+    window.addEventListener('smriti:demo-workload', updateDemoWorkload);
+    return () => {
+      window.removeEventListener('smriti:discovery-mode', activateDiscovery);
+      window.removeEventListener('smriti:demo-workload', updateDemoWorkload);
+    };
+  }, []);
 
   const loadMenu = useCallback(async () => {
     try {
@@ -379,6 +434,11 @@ export function StudentMenuPage({ publicMode = false }) {
     [categories, selectedShopId]
   );
 
+  const categoryImages = useMemo(() => Object.fromEntries(visibleCategories.map((category) => [
+    category.id,
+    category.image_url || getStudentCategoryImage(category, items.filter((entry) => !selectedShopId || entry.shop_id === selectedShopId))
+  ])), [items, selectedShopId, visibleCategories]);
+
   const activeCategoryIds = useMemo(
     () => new Set(visibleCategories.map((c) => c.id)),
     [visibleCategories]
@@ -386,14 +446,15 @@ export function StudentMenuPage({ publicMode = false }) {
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    const matching = items.filter((item) => {
       if (selectedShopId && item.shop_id !== selectedShopId) return false;
       if (item.category_id && !activeCategoryIds.has(item.category_id)) return false;
       if (selectedCategoryId !== 'ALL' && item.category_id !== selectedCategoryId) return false;
       if (!q) return true;
       return matchesLocalizedSearch(item, ['name_en', 'name_hi', 'description_en', 'description_hi'], q);
-    }).sort((a, b) => Number(getAvailableStock(b) > 0) - Number(getAvailableStock(a) > 0));
-  }, [activeCategoryIds, items, searchQuery, selectedCategoryId, selectedShopId]);
+    });
+    return sortStudentMenuItems(matching, visibleCategories);
+  }, [activeCategoryIds, items, searchQuery, selectedCategoryId, selectedShopId, visibleCategories]);
 
   const activeWorkload = workloads[selectedShopId] || null;
   const displayedWorkload = LOCAL_DEMO_MODE
@@ -502,14 +563,20 @@ export function StudentMenuPage({ publicMode = false }) {
     }
   }
 
+  const detailCartItem = detailItem ? cartItems.find((entry) => entry.id === detailItem.id) : null;
+  const detailStock = detailItem ? getAvailableStock(detailItem) : 0;
+  const detailQuantity = detailCartItem?.quantity || 0;
+  const detailQuantityLimit = detailCartItem?.surplus_offer_id ? detailCartItem.max_quantity ?? Infinity : detailStock;
+  const detailImage = detailItem && (detailItem.image_url && !failedImageIds.has(`${detailItem.id}:stored`)
+    ? detailItem.image_url
+    : (!failedImageIds.has(`${detailItem.id}:demo`) ? getDemoMenuImage(detailItem.name_en) : null));
+  const detailEstimate = detailItem ? getPreparationEstimate(withDemoPreparationTime(detailItem, LOCAL_DEMO_MODE), recommendationWorkload) : null;
+
   return (
     <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
-          {profile?.role === ROLES.STUDENT && profile.full_name && (
-            <p className="text-sm font-semibold leading-5 text-stone-800">{t('student:public.studentGreeting', { name: profile.full_name.trim().split(/\s+/)[0] })}</p>
-          )}
-          {shops.length > 0 && (
+          {shops.length > 1 && (
             <ShopSelector
               shops={shops}
               selectedShopId={selectedShopId}
@@ -523,7 +590,7 @@ export function StudentMenuPage({ publicMode = false }) {
           )}
         </div>
 
-        <section className="min-w-0 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950" aria-live="polite" aria-labelledby="live-workload-heading">
+        {!publicMode && <section className="student-workload min-w-0 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950" aria-live="polite" aria-labelledby="live-workload-heading">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="live-workload-heading" className="text-sm font-bold leading-5">{t('student:smart.liveTitle')}</h2>
             {(!workloadLoading || LOCAL_DEMO_MODE) && workloadCountsAvailable && selectedShopId && (() => {
@@ -577,9 +644,10 @@ export function StudentMenuPage({ publicMode = false }) {
               {!LOCAL_DEMO_MODE && workloadUpdatedAt && <span className="sr-only">{t('student:smart.updated', { time: formatDateTimeIST(workloadUpdatedAt, i18n.language) })}</span>}
             </div>
           )}
-        </section>
+        </section>}
       </div>
       {cartAdjusted && <p role="status" className="text-sm text-amber-900">{t('menu:scarcity.adjusted')}</p>}
+      {favoriteMessage && <p role="status" className="text-sm text-stone-700">{favoriteMessage}</p>}
 
       {SHOW_STUDENT_OFFERS && openFeature === 'saveFood' && (
         <section id="student-feature-saveFood" aria-labelledby="savefood-heading" className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
@@ -611,7 +679,7 @@ export function StudentMenuPage({ publicMode = false }) {
         </section>
       )}
 
-      <section className="space-y-3">
+      <section id="student-menu" className="scroll-mt-20 space-y-3">
         <div className="grid min-w-0 grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4">
           <h2 className="text-xl font-bold leading-7 tracking-tight text-stone-950 sm:text-2xl">{t('student:public.heading')}</h2>
           <StudentMenuShortcuts
@@ -642,7 +710,8 @@ export function StudentMenuPage({ publicMode = false }) {
         </div>
         {publicMode && <p className="min-w-0 max-w-xl text-xs leading-4 text-stone-600">{t('student:public.estimateNote')}</p>}
 
-        <label className="relative block min-w-0 w-full">
+        <div className="flex min-w-0 items-center gap-2">
+        <label className="relative block min-w-0 flex-1">
             <span className="sr-only">{t('menu:student.searchPlaceholder')}</span>
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-500" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" />
@@ -654,22 +723,29 @@ export function StudentMenuPage({ publicMode = false }) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t('menu:student.searchPlaceholder')}
-              className="min-h-11 w-full rounded-lg border border-stone-300 bg-white py-2 pl-11 pr-4 text-base text-stone-950 placeholder:text-stone-500 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+              className="min-h-12 w-full rounded-xl border border-stone-300 bg-white py-2 pl-11 pr-4 text-base text-stone-950 placeholder:text-stone-500 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
             />
         </label>
+        <button type="button" aria-label={t(`student:menu.${categoriesOpen ? 'hideCategories' : 'showCategories'}`)} aria-expanded={categoriesOpen} aria-controls="student-menu-categories" onClick={() => setCategoriesOpen((open) => !open)} className={`inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border ${categoriesOpen ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-stone-300 bg-white text-stone-800'}`}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 6h16M7 12h10M10 18h4" /><circle cx="16" cy="6" r="2" fill="currentColor" stroke="none" /><circle cx="9" cy="12" r="2" fill="currentColor" stroke="none" /></svg>
+        </button>
+        </div>
 
-          <div className="no-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto pb-1" role="group" aria-label={t('student:menu.categories')}>
+          {categoriesOpen && <div id="student-menu-categories" className="no-scrollbar flex max-w-full flex-nowrap gap-3 overflow-x-auto pb-2" role="group" aria-label={t('student:menu.categories')}>
             <button
               type="button"
               aria-pressed={selectedCategoryId === 'ALL'}
               onClick={() => setSelectedCategoryId('ALL')}
-              className={`min-h-11 shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${
+              className={`flex min-h-24 w-[4.5rem] shrink-0 flex-col items-center gap-1.5 rounded-xl py-1 text-xs font-semibold leading-4 ${
                 selectedCategoryId === 'ALL'
-                  ? 'bg-emerald-800 text-white'
-                  : 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
+                  ? 'text-emerald-900'
+                  : 'text-stone-700 hover:text-stone-950'
               }`}
             >
-              {t('menu:student.allCategories')}
+              <span className={`h-16 w-16 overflow-hidden rounded-full border-2 bg-stone-100 ${selectedCategoryId === 'ALL' ? 'border-emerald-700 ring-2 ring-emerald-100' : 'border-stone-200'}`}>
+                <img src={ALL_ITEMS_CATEGORY_IMAGE} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+              </span>
+              <span className="max-w-full text-center">{t('menu:student.allCategories')}</span>
             </button>
             {visibleCategories.map((cat) => (
               <button
@@ -677,16 +753,25 @@ export function StudentMenuPage({ publicMode = false }) {
                 type="button"
                 aria-pressed={selectedCategoryId === cat.id}
                 onClick={() => setSelectedCategoryId(cat.id)}
-                className={`min-h-11 shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${
+                className={`flex min-h-24 w-[4.5rem] shrink-0 flex-col items-center gap-1.5 rounded-xl py-1 text-xs font-semibold leading-4 ${
                   selectedCategoryId === cat.id
-                    ? 'bg-emerald-800 text-white'
-                    : 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
+                    ? 'text-emerald-900'
+                    : 'text-stone-700 hover:text-stone-950'
                 }`}
               >
-                {getLocalizedText(cat, 'name_en', 'name_hi', i18n.language)}
+                <span className={`h-16 w-16 overflow-hidden rounded-full border-2 bg-stone-100 ${selectedCategoryId === cat.id ? 'border-emerald-700 ring-2 ring-emerald-100' : 'border-stone-200'}`}>
+                  {categoryImages[cat.id] ? <img src={categoryImages[cat.id]} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <span className="flex h-full items-center justify-center text-xl text-emerald-800" aria-hidden="true">✦</span>}
+                </span>
+                <span className="max-w-full text-center">{getLocalizedText(cat, 'name_en', 'name_hi', i18n.language)}</span>
               </button>
             ))}
-          </div>
+          </div>}
+
+        {!loading && selectedShopId && <PopularCampusSection
+          shopId={selectedShopId}
+          items={items.filter((item) => item.shop_id === selectedShopId)}
+          onAdd={(item) => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), getAvailableStock(item))}
+        />}
 
         {menuStale && items.length > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">{t('student:public.staleMenu')}</p>}
         {loading ? (
@@ -729,16 +814,11 @@ export function StudentMenuPage({ publicMode = false }) {
         ) : (
           menuGroups.map((group) => (
             <div key={group.id} className="space-y-3">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             {group.items.map((item) => {
               const availableStock = getAvailableStock(item);
               const isOrderable = availableStock > 0;
               const name = getLocalizedText(item, 'name_en', 'name_hi', i18n.language);
-              const desc = getLocalizedText(item, 'description_en', 'description_hi', i18n.language);
-              const category = categories.find((entry) => entry.id === item.category_id);
-              const categoryName = category
-                ? getLocalizedText(category, 'name_en', 'name_hi', i18n.language)
-                : t('menu:student.foodPlaceholder');
               const selected = cartItems.find((entry) => entry.id === item.id);
               const recommendationItem = recommendationItems.find((entry) => entry.id === item.id) || item;
               const prepEstimate = getPreparationEstimate(recommendationItem, recommendationWorkload);
@@ -752,89 +832,38 @@ export function StudentMenuPage({ publicMode = false }) {
               const imageKind = item.image_url && !storedImageFailed ? 'stored' : 'demo';
               const imageUrl = imageKind === 'stored' ? item.image_url : (!demoImageFailed ? demoImageUrl : null);
 
-              return (
-                <article
-                  key={item.id}
-                  className={`flex h-full min-h-[22rem] flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-xs transition-shadow hover:shadow-sm ${
-                    isOrderable ? 'border-slate-200' : 'border-slate-200 opacity-75'
-                  }`}
-                >
-                  <div>
-                    <div className="aspect-[4/3] w-full overflow-hidden bg-stone-100">
-                      {imageUrl ? (
-                        <img
-                          src={imageUrl}
-                          alt={name}
-                          loading="lazy"
-                          decoding="async"
-                          width="640"
-                          height="480"
-                          onError={() => setFailedImageIds((previous) => new Set(previous).add(`${item.id}:${imageKind}`))}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full min-w-0 flex-col items-center justify-center gap-2 text-center text-emerald-900">
-                          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-9 w-9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 4v6m-2-6v3a2 2 0 0 0 4 0V4m-2 5v11M15 4v16m0-16c3 2 4 5 4 8h-4" /></svg>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="p-4">
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">{categoryName}</span>
-                        {discoveryMode === 'quickBreak' && quickBreakLimit !== 'any' && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">{t('student:smart.fitsAvailableTime')}</span>}
-                        {discoveryMode === 'budget' && budgetChoice !== 'none' && validBudget && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">{t('student:smart.withinBudget')}</span>}
-                        {typeof item.is_vegetarian === 'boolean' && (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700">
-                            <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-full border-2 ${item.is_vegetarian ? 'border-emerald-700 bg-emerald-600' : 'border-red-700 bg-red-600'}`} />
-                            {item.is_vegetarian ? t('menu:student.vegetarian') : t('menu:student.nonVegetarian')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="min-w-0 break-words text-base font-bold leading-6 text-slate-900">{name}</h3>
-                        <span className="shrink-0 text-right text-lg font-extrabold text-emerald-900 sm:text-xl">
-                          {selected?.surplus_offer_id ? <><span className="block">{formatCurrencyPaise(selected.price_paise, i18n.language)}</span><span className="text-xs font-semibold text-stone-500 line-through">{formatCurrencyPaise(selected.original_price_paise, i18n.language)}</span></> : formatCurrencyPaise(item.price_paise, i18n.language)}
-                        </span>
-                      </div>
-                      {desc && <p className="mt-2 text-sm leading-6 text-slate-600">{desc}</p>}
-                      {prepEstimate && <p className="mt-2 text-sm font-medium leading-5 text-stone-700">{prepEstimate.queueUnavailable
-                        ? t('student:smart.basePrepEstimate', { minutes: formatNumber(prepEstimate.min, i18n.language) })
-                        : t('student:smart.estimateRange', { min: formatNumber(prepEstimate.min, i18n.language), max: formatNumber(prepEstimate.max, i18n.language) })}
-                        {recommendationItem.demo_prep_estimate && <span className="mt-1 block text-xs font-semibold text-amber-900">{t('student:smart.demoPrepEstimate')}</span>}
-                      </p>}
-
-                    </div>
+              const favorite = favoriteIds.includes(item.id);
+              return <article key={item.id} className={`student-food-card flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-white shadow-xs ${isOrderable ? 'border-stone-200' : 'border-stone-200'}`}>
+                <div className="relative">
+                  <button type="button" onClick={() => setDetailItem(item)} aria-label={name} className="block aspect-[4/3] w-full overflow-hidden bg-stone-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-700">
+                    {imageUrl ? <img src={imageUrl} alt="" loading="lazy" decoding="async" width="640" height="480" onError={() => setFailedImageIds((previous) => new Set(previous).add(`${item.id}:${imageKind}`))} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-emerald-900"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-9 w-9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 4v6m-2-6v3a2 2 0 0 0 4 0V4m-2 5v11M15 4v16m0-16c3 2 4 5 4 8h-4" /></svg></div>}
+                  </button>
+                  <button type="button" onClick={() => { void toggleFavorite(item); }} disabled={favoriteBusyId === item.id} aria-pressed={favorite} aria-label={t(favorite ? 'student:favorites.remove' : 'student:favorites.save', { name })} className="absolute right-2 top-2 inline-flex min-h-10 min-w-10 items-center justify-center rounded-full border border-white/70 bg-white/95 text-emerald-800 shadow-sm hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 disabled:opacity-60">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill={favorite ? 'currentColor' : 'none'} className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 8.8c0 5.1-8.8 11-8.8 11s-8.8-5.9-8.8-11a4.7 4.7 0 0 1 8.8-2.1 4.7 4.7 0 0 1 8.8 2.1Z" /></svg>
+                  </button>
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-3.5">
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <button type="button" onClick={() => setDetailItem(item)} className="min-w-0 break-words text-left text-sm font-bold leading-5 text-stone-950 hover:text-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 sm:text-base">{name}</button>
+                    <span className="shrink-0 text-base font-extrabold leading-5 tabular-nums text-emerald-900 sm:text-lg">{selected?.surplus_offer_id ? formatCurrencyPaise(selected.price_paise, i18n.language) : formatCurrencyPaise(item.price_paise, i18n.language)}</span>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3">
-                    <span
-                      className={`inline-block rounded-full px-3 py-1.5 text-sm font-semibold ${
-                        isOrderable
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-red-100 text-red-900'
-                      }`}
-                    >
-                      <span className={`transition-colors ${availableStock <= 3 ? 'text-red-800' : availableStock < 10 ? 'text-amber-900' : ''}`}>
-                        {item.remaining_quantity === 0 ? t('menu:scarcity.soldOut') : !isOrderable ? t('menu:student.unavailableTag')
-                          : availableStock === 1 ? t('menu:scarcity.last') : availableStock < 10 ? t('menu:scarcity.only', { count: availableStock }) : t('menu:student.availableTag')}
-                      </span>
-                    </span>
-
-                    {isOrderable && (item.selling_fast || item.campus_favourite) && <span className="text-xs font-semibold text-emerald-900">{t(item.selling_fast ? 'menu:scarcity.fast' : 'menu:scarcity.favourite')}</span>}
-                    {quantity === 0 && (
-                      <button type="button" disabled={!isOrderable} onClick={() => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), availableStock)} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900">{t('orders:cart.addToCart')}</button>
-                    )}
-                    {(isOrderable || selected?.surplus_offer_id) && quantity > 0 && (
-                      <div className="flex min-h-11 items-center overflow-hidden rounded-lg border border-emerald-800" aria-label={t('orders:cart.quantitySelector', { name })}>
-                        <button type="button" aria-label={t('orders:cart.decreaseQuantity', { name })} onClick={() => updateQuantity(item.id, quantity - 1, quantityLimit)} className="min-h-11 min-w-11 px-3 text-lg font-semibold text-emerald-950 hover:bg-emerald-50">−</button>
-                        <span aria-live="polite" className="min-w-9 px-2 text-center text-base font-bold text-slate-950">{quantity}</span>
-                        <button type="button" aria-label={t('orders:cart.increaseQuantity', { name })} disabled={quantity >= quantityLimit} onClick={() => updateQuantity(item.id, quantity + 1, quantityLimit)} className="min-h-11 min-w-11 px-3 text-lg font-semibold text-emerald-950 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:text-slate-400">+</button>
-                      </div>
-                    )}
+                  <div className="mt-1 flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                    {prepEstimate && <span className="text-xs leading-4 text-stone-600">{prepEstimate.queueUnavailable ? t('student:smart.basePrepEstimate', { minutes: formatNumber(prepEstimate.min, i18n.language) }) : t('student:smart.estimateRange', { min: formatNumber(prepEstimate.min, i18n.language), max: formatNumber(prepEstimate.max, i18n.language) })}</span>}
+                    {recommendationItem.demo_prep_estimate && <span className="text-[11px] font-semibold leading-4 text-amber-900">{t('student:smart.demoPrepEstimate')}</span>}
+                    {typeof item.is_vegetarian === 'boolean' && <span className="inline-flex items-center gap-1 text-xs leading-4 text-stone-600"><span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-sm border-2 ${item.is_vegetarian ? 'border-emerald-700 bg-emerald-600' : 'border-red-700 bg-red-600'}`} />{item.is_vegetarian ? t('menu:student.vegetarian') : t('menu:student.nonVegetarian')}</span>}
+                    {!isOrderable && <span className="text-xs font-semibold leading-4 text-red-800">{item.remaining_quantity === 0 ? t('menu:scarcity.soldOut') : t('menu:student.unavailableTag')}</span>}
+                    {isOrderable && availableStock <= 3 && <span className="text-xs font-semibold leading-4 text-amber-800">{availableStock === 1 ? t('menu:scarcity.last') : t('menu:scarcity.only', { count: availableStock })}</span>}
                   </div>
-                </article>
-              );
+                  <div className="mt-auto flex justify-end pt-2">
+                    {quantity === 0 ? <button type="button" disabled={!isOrderable} onClick={() => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), availableStock)} className="min-h-10 min-w-16 rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-600">{t('orders:cart.addToCart')}</button>
+                      : (isOrderable || selected?.surplus_offer_id) && <div className="flex min-h-10 items-center overflow-hidden rounded-lg border border-emerald-800" aria-label={t('orders:cart.quantitySelector', { name })}>
+                        <button type="button" aria-label={t('orders:cart.decreaseQuantity', { name })} onClick={() => updateQuantity(item.id, quantity - 1, quantityLimit)} className="min-h-10 min-w-10 px-2 text-lg font-semibold text-emerald-950 hover:bg-emerald-50">−</button>
+                        <span aria-live="polite" className="min-w-6 px-1 text-center text-sm font-bold tabular-nums text-stone-950">{quantity}</span>
+                        <button type="button" aria-label={t('orders:cart.increaseQuantity', { name })} disabled={quantity >= quantityLimit} onClick={() => updateQuantity(item.id, quantity + 1, quantityLimit)} className="min-h-10 min-w-10 px-2 text-lg font-semibold text-emerald-950 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:text-stone-400">+</button>
+                      </div>}
+                  </div>
+                </div>
+              </article>;
             })}
               </div>
             </div>
@@ -891,13 +920,54 @@ export function StudentMenuPage({ publicMode = false }) {
         </section>
       )}
 
+      {detailItem && <div className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/55 p-0 sm:items-center sm:p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetailItem(null); }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="food-detail-title" className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-stone-200 bg-white shadow-2xl sm:rounded-2xl">
+          <div className="flex items-center justify-between gap-3 p-4 pb-3">
+            <h2 id="food-detail-title" className="min-w-0 break-words text-lg font-bold text-stone-950">{getLocalizedText(detailItem, 'name_en', 'name_hi', i18n.language)}</h2>
+            <button type="button" onClick={() => { void toggleFavorite(detailItem); }} disabled={favoriteBusyId === detailItem.id} aria-pressed={favoriteIds.includes(detailItem.id)} aria-label={t(favoriteIds.includes(detailItem.id) ? 'student:favorites.remove' : 'student:favorites.save', { name: getLocalizedText(detailItem, 'name_en', 'name_hi', i18n.language) })} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-stone-300 text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill={favoriteIds.includes(detailItem.id) ? 'currentColor' : 'none'} className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 8.8c0 5.1-8.8 11-8.8 11s-8.8-5.9-8.8-11a4.7 4.7 0 0 1 8.8-2.1 4.7 4.7 0 0 1 8.8 2.1Z" /></svg>
+            </button>
+            <button type="button" aria-label={t('common:close')} onClick={() => setDetailItem(null)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-stone-300 text-xl text-stone-700 hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">×</button>
+          </div>
+          {detailImage && <img src={detailImage} alt={getLocalizedText(detailItem, 'name_en', 'name_hi', i18n.language)} loading="eager" decoding="async" className="aspect-[4/3] max-h-[42vh] w-full object-cover" />}
+          <div className="space-y-3 p-4 sm:p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="text-xl font-extrabold text-emerald-900">{detailCartItem?.surplus_offer_id ? formatCurrencyPaise(detailCartItem.price_paise, i18n.language) : formatCurrencyPaise(detailItem.price_paise, i18n.language)}</p>
+              {detailEstimate && <p className="text-sm text-stone-600">{detailEstimate.queueUnavailable ? t('student:smart.basePrepEstimate', { minutes: formatNumber(detailEstimate.min, i18n.language) }) : t('student:smart.estimateRange', { min: formatNumber(detailEstimate.min, i18n.language), max: formatNumber(detailEstimate.max, i18n.language) })}</p>}
+            </div>
+            {(detailItem.description_en || detailItem.description_hi) && <p className="break-words text-sm leading-6 text-stone-700">{getLocalizedText(detailItem, 'description_en', 'description_hi', i18n.language)}</p>}
+            {typeof detailItem.is_vegetarian === 'boolean' && <p className="inline-flex items-center gap-2 text-sm font-medium text-stone-700"><span aria-hidden="true" className={`inline-block h-3 w-3 rounded-sm border-2 ${detailItem.is_vegetarian ? 'border-emerald-700 bg-emerald-600' : 'border-red-700 bg-red-600'}`} />{detailItem.is_vegetarian ? t('menu:student.vegetarian') : t('menu:student.nonVegetarian')}</p>}
+            {!detailStock && !detailCartItem?.surplus_offer_id && <p className="text-sm font-semibold text-red-800">{detailItem.remaining_quantity === 0 ? t('menu:scarcity.soldOut') : t('menu:student.unavailableTag')}</p>}
+            {detailStock > 0 && detailStock <= 3
+              ? <p className="text-sm font-semibold text-amber-800">{detailStock === 1 ? t('menu:scarcity.last') : t('menu:scarcity.only', { count: detailStock })}</p>
+              : detailStock > 3 && <p className="text-sm font-semibold text-emerald-800">{t('menu:student.availableTag')}</p>}
+            <SmartFoodPairings
+              mode="detail"
+              anchorItems={[detailItem]}
+              items={items.filter((item) => item.shop_id === detailItem.shop_id)}
+              cartItems={cartItems}
+              onAddItem={(item) => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), getAvailableStock(item))}
+              onAddCombination={(selections) => addItems(selections.map((selection) => ({ ...selection, maxQuantity: getAvailableStock(selection.item) })), () => window.confirm(t('orders:cart.differentShopConfirm')))}
+            />
+            <div className="flex justify-end pt-1">
+              {detailQuantity === 0 ? <button type="button" disabled={detailStock <= 0} onClick={() => addItem(detailItem, () => window.confirm(t('orders:cart.differentShopConfirm')), detailStock)} className="min-h-11 rounded-lg bg-emerald-800 px-5 text-sm font-bold text-white hover:bg-emerald-900 disabled:bg-stone-200 disabled:text-stone-600">{t('orders:cart.addToCart')}</button>
+                : <div className="flex min-h-11 items-center overflow-hidden rounded-lg border border-emerald-800" aria-label={t('orders:cart.quantitySelector', { name: getLocalizedText(detailItem, 'name_en', 'name_hi', i18n.language) })}>
+                  <button type="button" aria-label={t('orders:cart.decreaseQuantity', { name: getLocalizedText(detailItem, 'name_en', 'name_hi', i18n.language) })} onClick={() => updateQuantity(detailItem.id, detailQuantity - 1, detailQuantityLimit)} className="min-h-11 min-w-11 text-lg font-semibold text-emerald-950 hover:bg-emerald-50">−</button>
+                  <span className="min-w-8 text-center font-bold tabular-nums">{detailQuantity}</span>
+                  <button type="button" aria-label={t('orders:cart.increaseQuantity', { name: getLocalizedText(detailItem, 'name_en', 'name_hi', i18n.language) })} disabled={detailQuantity >= detailQuantityLimit} onClick={() => updateQuantity(detailItem.id, detailQuantity + 1, detailQuantityLimit)} className="min-h-11 min-w-11 text-lg font-semibold text-emerald-950 hover:bg-emerald-50 disabled:text-stone-400">+</button>
+                </div>}
+            </div>
+          </div>
+        </section>
+      </div>}
+
     </div>
   );
 }
 
 export function StudentCartPage() {
   const { t, i18n } = useTranslation(['student', 'orders', 'common', 'menu']);
-  const { shopId, items, totals, updateQuantity, removeItem, clearCart } = useCart();
+  const { shopId, items, totals, updateQuantity, removeItem, addItem } = useCart();
   const [catalog, setCatalog] = useState(null);
   const hasCart = items.length > 0;
   useEffect(() => {
@@ -907,7 +977,7 @@ export function StudentCartPage() {
     async function refresh() {
       try {
         const [menu, offers] = await Promise.all([fetchPublicMenu(), fetchPublicSurplusOffers()]);
-        if (active && !menu.error) setCatalog({ items: menu.items, offers: offers.error ? null : offers.data });
+        if (active && !menu.error) setCatalog({ items: menu.items, shops: menu.shops, offers: offers.error ? null : offers.data });
       } finally {
         if (active) timer = window.setTimeout(refresh, 15000);
       }
@@ -917,97 +987,77 @@ export function StudentCartPage() {
   }, [hasCart]);
   const cartAdjusted = useStockLimits(items, updateQuantity, catalog?.items, catalog?.offers);
   const { profile } = useAuth();
-  const location = useLocation();
   const [instructions, setInstructions] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const navigate = useNavigate();
-  const autoCheckoutStarted = useRef(false);
   const checkoutRequestInFlightRef = useRef(false);
   const handleCheckout = useCallback(async () => {
     if (checkoutRequestInFlightRef.current) return;
     if (!shopId || items.length === 0) return;
     if (profile?.role !== ROLES.STUDENT) {
-      try {
-        window.sessionStorage.setItem(CHECKOUT_INTENT_KEY, '1');
-      } catch {
-        // The cart is also persisted in CartContext; checkout can still be resumed manually.
-      }
       saveAuthReturnPath('/cart');
       navigate('/student/sign-in', { state: { from: '/cart' } });
-      return;
-    }
-    const pendingOrderId = readPendingPaymentOrderId();
-    if (pendingOrderId) {
-      clearCheckoutIntent();
-      navigate(`/student/orders?smriti_order_id=${encodeURIComponent(pendingOrderId)}`);
       return;
     }
     checkoutRequestInFlightRef.current = true;
     setErrorMsg('');
     setSubmitting(true);
 
-    let result;
     try {
-      result = await initiateCheckoutAndPay({
+      const existing = await findActiveStudentCheckout(profile.id);
+      if (existing.error) {
+        setErrorMsg(t('orders:cart.checkoutStatusUnavailable'));
+        return;
+      }
+      // Reuse the prepared server recovery path to verify and close any old
+      // payable session before creating checkout from the current cart.
+      // The backend keeps the old order if its payment is pending or unknown.
+      if (!existing.data?.id) clearPendingPaymentOrderId();
+      const result = await initiateCheckoutAndPay({
         shopId,
         items,
         specialInstructions: instructions,
-        studentId: profile.id
+        studentId: profile.id,
+        replaceOrderId: existing.data?.id || ''
       });
-    } catch {
-      result = { error: new Error('Checkout could not be opened.') };
-    }
-
-    checkoutRequestInFlightRef.current = false;
-    setSubmitting(false);
-
-    if (result?.error) {
-      clearCheckoutIntent();
-      setErrorMsg(t('orders:cart.checkoutFailed'));
-      if (result.data?.order_id) {
-        navigate(`/student/orders?smriti_order_id=${encodeURIComponent(result.data.order_id)}`);
+      if (result?.error) {
+        const statusUnresolved = ['CHECKOUT_STILL_PAYABLE', 'CHECKOUT_RECOVERY_PENDING', 'PAYMENT_STATUS_UNAVAILABLE']
+          .includes(result.data?.error);
+        setErrorMsg(t(statusUnresolved
+          ? 'orders:cart.checkoutTemporarilyUnavailable'
+          : 'orders:cart.checkoutFailed'));
+        return;
       }
-      return;
-    }
-
-    clearCheckoutIntent();
-    if (result?.data?.order_id) {
-      navigate(`/student/orders?smriti_order_id=${encodeURIComponent(result.data.order_id)}`);
+      if (result?.data?.existing_order && result.data.order_id) {
+        if (result.data.payment_status === 'PAID') {
+          navigate(`/student/orders?smriti_order_id=${encodeURIComponent(result.data.order_id)}`);
+          return;
+        }
+        setErrorMsg(t('orders:cart.checkoutTemporarilyUnavailable'));
+        return;
+      }
+      // Cashfree owns the redirect while checkout is open. If the student backs
+      // out, leave them on this cart with every item intact. A successful return
+      // still uses the existing verified-payment callback to My Orders.
+    } catch {
+      setErrorMsg(t('orders:cart.checkoutTemporarilyUnavailable'));
+    } finally {
+      checkoutRequestInFlightRef.current = false;
+      setSubmitting(false);
     }
   }, [shopId, items, profile, navigate, instructions, t]);
-
-  useEffect(() => {
-    if (items.length === 0) {
-      clearCheckoutIntent();
-      return;
-    }
-    const shouldResume = location.state?.startCheckout || readCheckoutIntent();
-    if (profile?.role !== ROLES.STUDENT || !shouldResume || autoCheckoutStarted.current) return;
-    autoCheckoutStarted.current = true;
-    clearCheckoutIntent();
-    handleCheckout();
-  }, [handleCheckout, items.length, location.state?.startCheckout, profile?.role]);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       {cartAdjusted && <p role="status" className="text-sm text-amber-900">{t('menu:scarcity.adjusted')}</p>}
-      <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5">
+      <div className="px-1 py-1">
         <h2 className="text-xl font-bold text-slate-900">{t('student:cart.title')}</h2>
-        {items.length > 0 && (
-          <button
-            type="button"
-            onClick={clearCart}
-            className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-800 hover:bg-red-50"
-          >
-            {t('orders:cart.clearCart')}
-          </button>
-        )}
       </div>
 
       {errorMsg && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {errorMsg}
+          <p>{errorMsg}</p>
         </div>
       )}
 
@@ -1017,20 +1067,25 @@ export function StudentCartPage() {
         </div>
       ) : (
         <>
-          <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+          <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
             {items.map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
-                <div>
+              <div key={item.id} className="grid min-w-0 gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-stone-100 sm:h-20 sm:w-20">
+                    {(item.image_url || getDemoMenuImage(item.name_en)) ? <img src={item.image_url || getDemoMenuImage(item.name_en)} alt="" loading="lazy" className="h-full w-full object-cover" /> : <span aria-hidden="true" className="flex h-full items-center justify-center text-2xl text-emerald-900">◌</span>}
+                  </div>
+                  <div className="min-w-0">
                   <p className="font-bold text-slate-900">
                     {getLocalizedText(item, 'name_en', 'name_hi', i18n.language)}
                   </p>
-                  <p className="text-xs text-slate-600">
+                  <p className="text-sm text-slate-600">
                     {formatCurrencyPaise(item.price_paise, i18n.language)}
                   </p>
                   {Number.isFinite(item.max_quantity) && item.max_quantity < 10 && <p className="mt-1 text-sm font-medium text-slate-700">{t('menu:student.stockRemaining', { count: item.max_quantity })}</p>}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:justify-end">
                   <div className="flex items-center rounded-lg border border-slate-300">
                     <button
                       type="button"
@@ -1040,7 +1095,7 @@ export function StudentCartPage() {
                     >
                       −
                     </button>
-                    <span className="px-3 text-sm font-bold">{item.quantity}</span>
+                    <span className="min-w-8 px-2 text-center text-base font-bold tabular-nums">{item.quantity}</span>
                     <button
                       type="button"
                       aria-label={t('orders:cart.increaseQuantity', { name: getLocalizedText(item, 'name_en', 'name_hi', i18n.language) })}
@@ -1052,7 +1107,7 @@ export function StudentCartPage() {
                     </button>
                   </div>
 
-                  <span className="min-w-16 text-right text-sm font-bold text-slate-900">
+                  <span className="min-w-16 text-right text-base font-bold tabular-nums text-slate-900">
                     {formatCurrencyPaise(item.price_paise * item.quantity, i18n.language)}
                   </span>
 
@@ -1068,7 +1123,22 @@ export function StudentCartPage() {
             ))}
           </div>
 
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+          {catalog?.items?.length > 0 && <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-xs">
+            <SmartFoodPairings
+              mode="cart"
+              anchorItems={items}
+              items={catalog.items.filter((item) => item.shop_id === shopId)}
+              cartItems={items}
+              cartTotalPaise={totals.totalPaise}
+              onAddItem={(item) => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), getAvailableStock(item))}
+            />
+          </div>}
+
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            {catalog?.shops?.find((shop) => shop.id === shopId) && <div className="border-b border-slate-200 pb-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-emerald-900">{t('student:cart.selfPickup')}</p>
+              <p className="mt-1 font-semibold text-stone-950">{getLocalizedText(catalog.shops.find((shop) => shop.id === shopId), 'name_en', 'name_hi', i18n.language)}</p>
+            </div>}
             <div>
               <label className="block text-sm font-medium text-slate-700">
                 {t('orders:cart.instructionsLabel')}
@@ -1092,7 +1162,7 @@ export function StudentCartPage() {
                 <dt>{t('orders:cart.serviceCharge')}</dt>
                 <dd>{formatCurrencyPaise(totals.serviceChargePaise, i18n.language)}</dd>
               </div>
-              <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
+            <div className="flex justify-between border-t border-slate-200 pt-3 text-lg font-extrabold text-slate-900">
                 <dt>{t('orders:cart.totalPayable')}</dt>
                 <dd>{formatCurrencyPaise(totals.totalPaise, i18n.language)}</dd>
               </div>
@@ -1113,6 +1183,53 @@ export function StudentCartPage() {
   );
 }
 
+function OrderStageIcon({ stage }) {
+  const paths = {
+    confirmed: <path d="m5 12 4 4L19 6" />,
+    preparing: <><path d="M4 10h16l-1.5 10h-13L4 10Z" /><path d="M7 6h10M9 3h6" /></>,
+    ready: <><path d="M5 9h14l-1 11H6L5 9Z" /><path d="M9 9V7a3 3 0 0 1 6 0v2" /></>,
+    collected: <><path d="m3 12 4 4 6-7" /><path d="m11 16 3 3 7-9" /></>
+  };
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-4 w-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{paths[stage]}</svg>;
+}
+
+function StudentOrderTimer({ order, progress, rangeKey, t, language }) {
+  const [now, setNow] = useState(() => Date.now());
+  const needsClock = progress === 'preparing' || (progress === 'queue' && !rangeKey);
+  useEffect(() => {
+    if (!needsClock) return undefined;
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [needsClock]);
+
+  if (progress === 'ready') {
+    return <div className="flex h-28 w-28 shrink-0 flex-col items-center justify-center gap-1 rounded-full border-4 border-emerald-600 bg-emerald-50 text-center text-emerald-900" aria-label={t('orders:student.readyForPickup')}>
+      <OrderStageIcon stage="ready" />
+      <span className="px-2 text-xs font-bold leading-4">{t('orders:student.stages.ready')}</span>
+    </div>;
+  }
+  if (!['queue', 'preparing'].includes(progress)) return null;
+
+  const preparingAt = getStatusEnteredAt(order, 'PREPARING');
+  const confirmedAt = getStatusEnteredAt(order, 'NEW') || order.payment_verified_at;
+  const start = Date.parse((progress === 'preparing' ? preparingAt || confirmedAt : confirmedAt) || '');
+  const isQueueEstimate = progress === 'queue' && Boolean(rangeKey);
+  if (!isQueueEstimate && !Number.isFinite(start)) return null;
+  const elapsedSeconds = Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 1000)) : 0;
+  const minutes = String(Math.floor(elapsedSeconds / 60)).padStart(2, '0');
+  const seconds = String(elapsedSeconds % 60).padStart(2, '0');
+  const elapsed = `${minutes}:${seconds}`;
+  const display = isQueueEstimate ? t(`orders:student.waitRanges.${rangeKey}`)
+    : language === 'hi' ? elapsed.replace(/\d/g, (digit) => '०१२३४५६७८९'[Number(digit)]) : elapsed;
+  const label = isQueueEstimate ? t('orders:student.estimatedWaitShort')
+    : t(progress === 'preparing' && preparingAt ? 'orders:student.preparationElapsed' : 'orders:student.confirmationElapsed');
+
+  return <div role={isQueueEstimate ? 'img' : 'timer'} aria-label={`${label}: ${display}`} className="flex h-28 w-28 shrink-0 flex-col items-center justify-center rounded-full border-4 border-emerald-600 bg-emerald-50 px-2 text-center">
+    <span className={`${isQueueEstimate ? 'text-base leading-5' : 'text-xl leading-7'} font-extrabold tabular-nums text-stone-950`}>{display}</span>
+    <span className="mt-1 text-[11px] font-semibold leading-4 text-stone-700">{label}</span>
+  </div>;
+}
+
 function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
   const progress = getStudentOrderProgress(order);
   if (!progress) return null;
@@ -1121,34 +1238,35 @@ function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
   const currentIndex = progressIndexes[progress];
   const stages = ['confirmed', 'preparing', 'ready', 'collected'];
   const rangeKey = Number.isFinite(aheadCount) ? getQueueWaitRange(aheadCount) : null;
-  let estimate = '';
-  if (['queue', 'preparing'].includes(progress) && rangeKey) {
-    estimate = t('orders:student.waitingEstimate', {
-      estimate: t(`orders:student.waitRanges.${rangeKey}`)
-    });
-  }
+  const hasQueueEstimate = progress === 'queue' && Boolean(rangeKey);
 
   return (
-    <section className="space-y-3 border-y border-stone-100 py-3" aria-live="polite" aria-label={t('orders:student.orderProgress')}>
-      <ol className="grid grid-cols-4 gap-1">
+    <section className="space-y-4 border-y border-stone-200 py-4" aria-label={t('orders:student.orderProgress')}>
+      <div className="flex items-center gap-4">
+        <StudentOrderTimer order={order} progress={progress} rangeKey={rangeKey} t={t} language={language} />
+        <div className="min-w-0">
+          <h3 className="text-base font-bold leading-6 text-stone-950">{t(`orders:student.statusHeadings.${progress}`)}</h3>
+          <p className="mt-1 text-sm leading-5 text-stone-700">{t(`orders:student.progress.${progress}`)}</p>
+        </div>
+      </div>
+      <ol className="grid grid-cols-4 gap-1" aria-label={t('orders:student.orderProgress')}>
         {stages.map((stage, index) => {
           const isComplete = index < currentIndex;
           const isCurrent = index === currentIndex;
           return (
-            <li key={stage} aria-current={isCurrent ? 'step' : undefined} className="min-w-0 text-center">
-              <span className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${isComplete || isCurrent ? 'bg-emerald-800 text-white' : 'bg-stone-100 text-stone-600'}`}>
-                {isComplete ? '✓' : index + 1}
+            <li key={stage} aria-current={isCurrent ? 'step' : undefined} className="relative min-w-0 text-center">
+              {index < stages.length - 1 && <span aria-hidden="true" className={`absolute left-[calc(50%+1.1rem)] top-[0.95rem] h-0.5 w-[calc(100%-2.2rem)] ${isComplete ? 'bg-emerald-600' : 'bg-stone-200'}`} />}
+              <span className={`relative z-10 mx-auto flex h-8 w-8 items-center justify-center rounded-full ${isComplete || isCurrent ? 'bg-emerald-800 text-white' : 'bg-stone-100 text-stone-600'}`}>
+                <OrderStageIcon stage={stage} />
               </span>
-              <span className={`mt-1 block break-words text-[0.7rem] leading-4 ${isCurrent ? 'font-bold text-emerald-900' : 'text-stone-600'}`}>
+              <span className={`mt-1.5 block break-words text-xs leading-4 ${isCurrent ? 'font-bold text-emerald-900' : 'text-stone-600'}`}>
                 {t(`orders:student.stages.${stage}`)}
               </span>
             </li>
           );
         })}
       </ol>
-      <p className="text-sm font-semibold leading-5 text-stone-900">{t(`orders:student.progress.${progress}`)}</p>
-      {estimate && <p className="text-sm leading-5 text-stone-700">{estimate}</p>}
-      {!estimate && queueError && ['queue', 'preparing'].includes(progress) && (
+      {!hasQueueEstimate && queueError && progress === 'queue' && (
         <p className="text-sm leading-5 text-stone-600">{t('orders:student.queueUnavailable')}</p>
       )}
       {progress === 'queue' && aheadCount >= 5 && (
@@ -1156,7 +1274,7 @@ function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
           {t('orders:student.busyMessage', { count: formatNumber(aheadCount, language) })}
         </p>
       )}
-      {estimate && <p className="text-xs leading-4 text-stone-600">{t('orders:student.estimateDisclaimer')}</p>}
+      {hasQueueEstimate && <p className="text-xs leading-4 text-stone-600">{t('orders:student.estimateDisclaimer')}</p>}
     </section>
   );
 }
@@ -1200,9 +1318,9 @@ function OrderRatingCard({ order, t, onSubmit }) {
               aria-checked={rating === value}
               aria-label={t('feedback:starLabel', { count: value })}
               onClick={() => setRating(value)}
-              className={`inline-flex min-h-12 min-w-12 items-center justify-center rounded-lg border text-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${rating >= value ? 'border-amber-400 bg-white text-amber-600' : 'border-stone-300 bg-white text-stone-400'}`}
+              className={`inline-flex min-h-12 min-w-12 items-center justify-center rounded-lg border text-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${rating === value ? 'border-emerald-700 bg-emerald-100 shadow-sm' : 'border-stone-300 bg-white hover:bg-stone-100'}`}
             >
-              ★
+              {['😞', '🙁', '😐', '🙂', '😍'][value - 1]}
             </button>
           ))}
         </div>
@@ -1230,9 +1348,27 @@ function OrderRatingCard({ order, t, onSubmit }) {
   );
 }
 
+function getOrderCardStatus(order, t) {
+  if (order.status === 'PENDING_PAYMENT') {
+    return t(order.payment_status === 'FAILED' ? 'orders:paymentStatus.FAILED' : 'orders:student.paymentIncomplete');
+  }
+  const progress = getStudentOrderProgress(order);
+  return progress ? t(`orders:student.stages.${progress === 'queue' ? 'confirmed' : progress}`) : t(`orders:status.${order.status}`);
+}
+
+function getOrderCardStatusTone(order) {
+  if (order.payment_status === 'FAILED') return 'bg-red-100 text-red-900';
+  if (order.status === 'READY_FOR_PICKUP') return 'bg-emerald-100 text-emerald-900';
+  if (order.status === 'PREPARING' || order.status === 'PENDING_PAYMENT') return 'bg-amber-100 text-amber-900';
+  if (['CANCELLED', 'REJECTED'].includes(order.status)) return 'bg-red-100 text-red-900';
+  if (order.status === 'COMPLETED') return 'bg-stone-100 text-stone-700';
+  return 'bg-emerald-50 text-emerald-900';
+}
+
 export function StudentOrdersPage() {
   const { t, i18n } = useTranslation(['student', 'orders', 'qr', 'common', 'feedback']);
   const { profile } = useAuth();
+  const navigate = useNavigate();
   const { removePurchasedItems, addItems, shopId: cartShopId, items: cartItems } = useCart();
   const [searchParams, setSearchParams] = useSearchParams();
   const returnedOrderId = getSmritiOrderIdFromReturn(searchParams);
@@ -1240,17 +1376,17 @@ export function StudentOrdersPage() {
   const [activeOrderTab, setActiveOrderTab] = useState('active');
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
-  const [paymentState, setPaymentState] = useState(() => (
-    returnedOrderId || readPendingPaymentOrderId() ? 'checking' : 'idle'
-  ));
+  const [paymentState, setPaymentState] = useState(() => (returnedOrderId ? 'checking' : 'idle'));
   const [paymentConfirmedOrderId, setPaymentConfirmedOrderId] = useState('');
+  const [showPaymentSuccess, setShowPaymentSuccess] = useState(false);
   const [notice, setNotice] = useState('');
   const [orderError, setOrderError] = useState('');
+  const [paymentCheckNotice, setPaymentCheckNotice] = useState('');
   const [qrState, setQrState] = useState({});
   const [queueEstimates, setQueueEstimates] = useState({});
   const [queueError, setQueueError] = useState(false);
   const [retryingPaymentId, setRetryingPaymentId] = useState('');
-  const [retryablePaymentIds, setRetryablePaymentIds] = useState(() => new Set());
+  const [paymentActions, setPaymentActions] = useState({});
   const [reorderingOrderId, setReorderingOrderId] = useState('');
   const [reorderMessage, setReorderMessage] = useState('');
   const [reorderMessageOrderId, setReorderMessageOrderId] = useState('');
@@ -1258,7 +1394,12 @@ export function StudentOrdersPage() {
   const verifiedReturnProcessedRef = useRef('');
   const paymentVerifyInFlightRef = useRef(new Set());
   const paymentRetryInFlightRef = useRef(new Set());
-  const backgroundPaymentChecksRef = useRef(new Set());
+
+  useEffect(() => {
+    if (!showPaymentSuccess) return undefined;
+    const timer = window.setTimeout(() => setShowPaymentSuccess(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [showPaymentSuccess, paymentConfirmedOrderId]);
 
   const finalizeVerifiedPayment = useCallback((orderId) => {
     const snapshot = readPaymentCartSnapshot(orderId);
@@ -1273,8 +1414,10 @@ export function StudentOrdersPage() {
     if (!profile?.id) return { ok: false, orders: [] };
     if (showLoading) setLoading(true);
     setOrderError('');
+    const controller = new window.AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
     try {
-      const { data, error } = await fetchStudentOrders(profile.id);
+      const { data, error } = await fetchStudentOrders(profile.id, { signal: controller.signal });
       if (error) {
         setOrderError(t('orders:student.loadError'));
         setLoading(false);
@@ -1288,18 +1431,23 @@ export function StudentOrdersPage() {
       if (verifiedOrder?.payment_status === 'PAID') {
         setPaymentState('paid');
         setPaymentConfirmedOrderId(verifiedOrder.id);
+        setShowPaymentSuccess(true);
         paymentOrderIdRef.current = '';
         finalizeVerifiedPayment(verifiedOrder.id);
-      } else if (verifiedOrder?.status === 'CANCELLED' && verifiedOrder.payment_status === 'FAILED') {
+      } else if (verifiedOrder?.status === 'CANCELLED' && ['UNPAID', 'FAILED'].includes(verifiedOrder.payment_status)) {
         paymentOrderIdRef.current = '';
         clearPendingPaymentOrderId(verifiedOrder.id);
         clearPaymentCartSnapshot(verifiedOrder.id);
+        setPaymentState('idle');
+        setPaymentCheckNotice('');
       }
       return { ok: true, orders: nextOrders };
     } catch {
       setOrderError(t('orders:student.loadError'));
       setLoading(false);
       return { ok: false, orders: null };
+    } finally {
+      window.clearTimeout(timer);
     }
   }, [finalizeVerifiedPayment, profile?.id, t]);
 
@@ -1316,29 +1464,33 @@ export function StudentOrdersPage() {
     }
   }, []);
 
-  const verifyAndLoadPaymentOrder = useCallback(async (orderId) => {
+  const verifyAndLoadPaymentOrder = useCallback(async (orderId, { retryPending = false } = {}) => {
     if (!orderId || paymentVerifyInFlightRef.current.size > 0) return;
     paymentVerifyInFlightRef.current.add(orderId);
     paymentOrderIdRef.current = orderId;
     savePendingPaymentOrderId(orderId);
     setVerifying(true);
     setOrderError('');
+    setPaymentCheckNotice('');
     setPaymentState('checking');
 
     try {
       let data = null;
-      for (let attempt = 0; attempt <= PAYMENT_VERIFY_RETRY_DELAYS_MS.length; attempt += 1) {
+      const attemptLimit = retryPending ? PAYMENT_VERIFY_RETRY_DELAYS_MS.length : 0;
+      for (let attempt = 0; attempt <= attemptLimit; attempt += 1) {
         const result = await verifyOrderPayment(orderId);
         if (result.error) throw result.error;
         data = result.data;
-        setRetryablePaymentIds((previous) => {
-          const next = new Set(previous);
-          if (data?.retry_available === true) next.add(orderId);
-          else next.delete(orderId);
-          return next;
-        });
+        if (!data?.payment_status) throw new Error('Payment status response is incomplete');
+        setPaymentActions((previous) => ({
+          ...previous,
+          [orderId]: {
+            continueAvailable: data?.continue_available ?? data?.retry_available ?? null,
+            cancelAvailable: data?.cancel_available ?? null
+          }
+        }));
         const isFinal = ['PAID', 'FAILED', 'REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'].includes(data?.payment_status);
-        if (isFinal || attempt === PAYMENT_VERIFY_RETRY_DELAYS_MS.length) break;
+        if (isFinal || data?.payment_status === 'UNPAID' || attempt === attemptLimit) break;
         await waitForPaymentRetry(PAYMENT_VERIFY_RETRY_DELAYS_MS[attempt]);
       }
 
@@ -1351,25 +1503,50 @@ export function StudentOrdersPage() {
         if (result.ok && matchingPaidOrder) {
           setPaymentState('paid');
           setPaymentConfirmedOrderId(orderId);
+          setShowPaymentSuccess(true);
           paymentOrderIdRef.current = '';
           finalizeVerifiedPayment(orderId);
         } else {
-          setPaymentState('retrieving');
+          setPaymentState('paid');
+          setPaymentConfirmedOrderId(orderId);
+          setShowPaymentSuccess(true);
+          setPaymentCheckNotice(t('orders:student.paidDetailsPending'));
         }
+      } else if (data?.checkout_finalized || (data?.order_status === 'CANCELLED' && ['UNPAID', 'FAILED'].includes(data.payment_status))) {
+        setPaymentState('expired');
+        await loadOrders({ showLoading: true });
+        setActiveOrderTab('history');
+        setPaymentCheckNotice(t('orders:student.paymentExpired'));
+      } else if (data?.checkout_state === 'PROCESSING' || data?.checkout_state === 'UNAVAILABLE') {
+        setPaymentState(data.checkout_state === 'PROCESSING' ? 'processing' : 'unconfirmed');
+        await loadOrders({ showLoading: true });
+        setPaymentCheckNotice(t(data.checkout_state === 'PROCESSING'
+          ? 'orders:student.paymentProcessing'
+          : 'orders:student.paymentCheckFailed'));
       } else if (data?.payment_status === 'FAILED') {
         setPaymentState('failed');
         await loadOrders({ showLoading: true });
+        setPaymentCheckNotice(t('orders:student.paymentStatusChecked', { status: t('orders:paymentStatus.FAILED') }));
+      } else if (data?.payment_status === 'UNPAID') {
+        // An authoritative unpaid result is a settled UI state, not an ongoing
+        // verification warning. Keep the per-order status action available.
+        setPaymentState('unpaid');
+        await loadOrders({ showLoading: true });
+        setPaymentCheckNotice(t('orders:student.paymentUnpaidConfirmed'));
+      } else if (data?.payment_status === 'PENDING') {
+        setPaymentState('processing');
+        await loadOrders({ showLoading: true });
+        setPaymentCheckNotice(t('orders:student.paymentProcessing'));
       } else {
         setPaymentState('unconfirmed');
         await loadOrders({ showLoading: true });
+        const status = t(`orders:paymentStatus.${data.payment_status}`, { defaultValue: t('orders:paymentStatus.PENDING') });
+        setPaymentCheckNotice(t('orders:student.paymentStatusChecked', { status }));
       }
-      await refreshQueueEstimates();
+      // Queue estimates are optional; a stalled workload request must never
+      // leave the payment status button in its checking state.
+      void refreshQueueEstimates();
     } catch (error) {
-      setRetryablePaymentIds((previous) => {
-        const next = new Set(previous);
-        next.delete(orderId);
-        return next;
-      });
       console.error('[orders] Payment/order recovery failed', {
         code: String(error?.code || 'UNKNOWN').slice(0, 80),
         status: Number.isFinite(Number(error?.status ?? error?.statusCode))
@@ -1378,13 +1555,16 @@ export function StudentOrdersPage() {
       });
       // A failed verification call is not evidence that payment failed. Keep the
       // order reference so the student can safely retry without paying again.
-      setPaymentState('checking');
+      setPaymentState('unconfirmed');
       await loadOrders({ showLoading: true });
+      setOrderError(t(error?.code === 'PAYMENT_CHECK_TIMEOUT'
+        ? 'orders:student.paymentCheckTimedOut'
+        : 'orders:student.paymentCheckFailed'));
     } finally {
       paymentVerifyInFlightRef.current.delete(orderId);
       setVerifying(false);
     }
-  }, [finalizeVerifiedPayment, loadOrders, refreshQueueEstimates]);
+  }, [finalizeVerifiedPayment, loadOrders, refreshQueueEstimates, t]);
 
   useEffect(() => {
     if (returnedOrderId) {
@@ -1393,11 +1573,12 @@ export function StudentOrdersPage() {
     }
     const paymentOrderId = returnedOrderId || paymentOrderIdRef.current || readPendingPaymentOrderId();
     if (paymentOrderId) {
-      if (verifiedReturnProcessedRef.current !== paymentOrderId) {
+      if (returnedOrderId && verifiedReturnProcessedRef.current !== paymentOrderId) {
         verifiedReturnProcessedRef.current = paymentOrderId;
-        void verifyAndLoadPaymentOrder(paymentOrderId);
+        void verifyAndLoadPaymentOrder(paymentOrderId, { retryPending: true });
       }
       if (returnedOrderId) setSearchParams({}, { replace: true });
+      else void loadOrders({ showLoading: true });
       return;
     }
     void loadOrders({ showLoading: true });
@@ -1415,16 +1596,6 @@ export function StudentOrdersPage() {
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, [refreshQueueEstimates]);
-
-  useEffect(() => {
-    const pendingOrder = orders.find((order) =>
-      order.status === 'PENDING_PAYMENT' &&
-      ['UNPAID', 'INITIATED', 'PENDING', 'FAILED'].includes(order.payment_status)
-    );
-    if (!pendingOrder || backgroundPaymentChecksRef.current.has(pendingOrder.id)) return;
-    backgroundPaymentChecksRef.current.add(pendingOrder.id);
-    void verifyAndLoadPaymentOrder(pendingOrder.id);
-  }, [orders, verifyAndLoadPaymentOrder]);
 
   const hasOrdersNeedingProgressRefresh = orders.some((order) =>
     ['INITIATED', 'PENDING', 'PAID'].includes(order.payment_status) &&
@@ -1465,8 +1636,49 @@ export function StudentOrdersPage() {
   }, [loadOrders, profile?.id, refreshQueueEstimates]);
 
   async function handleCancel(orderId) {
-    if (!window.confirm(t('orders:student.confirmCancel'))) return;
-    await cancelStudentOrder(orderId);
+    const order = orders.find((entry) => entry.id === orderId);
+    const isPending = order?.status === 'PENDING_PAYMENT';
+    if (!window.confirm(t(isPending ? 'orders:student.confirmCancelUnpaid' : 'orders:student.confirmCancel'))) return;
+    setOrderError('');
+    if (isPending) {
+      if (paymentRetryInFlightRef.current.has(orderId)) return;
+      paymentRetryInFlightRef.current.add(orderId);
+      setRetryingPaymentId(orderId);
+      try {
+        const result = await cancelPendingCheckout(orderId);
+        if (result.error) {
+          setOrderError(t('orders:student.cancelPaymentUnavailable'));
+          return;
+        }
+        if (result.data?.payment_status === 'PAID' || result.data?.existing_order) {
+          await verifyAndLoadPaymentOrder(orderId);
+          return;
+        }
+        if (!result.data?.cancelled) {
+          setOrderError(t('orders:student.cancelPaymentUnavailable'));
+          return;
+        }
+        clearPendingPaymentOrderId(orderId);
+        clearPaymentCartSnapshot(orderId);
+        if (paymentOrderIdRef.current === orderId) paymentOrderIdRef.current = '';
+        setPaymentState('idle');
+        setPaymentCheckNotice('');
+        setPaymentActions((previous) => ({ ...previous, [orderId]: { continueAvailable: false, cancelAvailable: false } }));
+        setNotice(t('orders:student.cancelledUnpaid'));
+        await loadOrders();
+      } catch {
+        setOrderError(t('orders:student.cancelPaymentUnavailable'));
+      } finally {
+        paymentRetryInFlightRef.current.delete(orderId);
+        setRetryingPaymentId('');
+      }
+      return;
+    }
+    const result = await cancelStudentOrder(orderId);
+    if (result?.error) {
+      setOrderError(t('orders:student.cancelPaymentUnavailable'));
+      return;
+    }
     await loadOrders();
   }
 
@@ -1481,27 +1693,34 @@ export function StudentOrdersPage() {
     await refreshQueueEstimates();
   }
 
-  async function handleRetryPayment(orderId) {
-    if (!orderId || !retryablePaymentIds.has(orderId) || paymentRetryInFlightRef.current.has(orderId)) return;
+  async function handleContinuePayment(orderId) {
+    if (!orderId || paymentRetryInFlightRef.current.has(orderId)) return;
     paymentRetryInFlightRef.current.add(orderId);
     setRetryingPaymentId(orderId);
     setNotice('');
+    setOrderError('');
+    paymentOrderIdRef.current = orderId;
+    savePendingPaymentOrderId(orderId);
     try {
-      const result = await retryCheckoutPayment(orderId);
+      const result = await continueCheckoutPayment(orderId);
       if (result.error) {
-        verifiedReturnProcessedRef.current = '';
-        await verifyAndLoadPaymentOrder(orderId);
-        setOrderError(t('orders:student.paymentRetryFailed'));
+        const refreshed = await loadOrders({ showLoading: true });
+        const current = refreshed.orders?.find((order) => order.id === orderId);
+        if (current?.payment_status === 'PAID') return;
+        if (current?.status === 'CANCELLED' && ['UNPAID', 'INITIATED', 'FAILED'].includes(current.payment_status)) {
+          setPaymentState('expired');
+          setPaymentCheckNotice('');
+          setActiveOrderTab('history');
+          setNotice(t('orders:student.paymentExpired'));
+          return;
+        }
+        setOrderError(t('orders:student.paymentContinueFailed'));
         return;
       }
-      paymentOrderIdRef.current = orderId;
-      setPaymentState('checking');
       verifiedReturnProcessedRef.current = '';
       await verifyAndLoadPaymentOrder(orderId);
     } catch {
-      verifiedReturnProcessedRef.current = '';
-      await verifyAndLoadPaymentOrder(orderId);
-      setOrderError(t('orders:student.paymentRetryFailed'));
+      setOrderError(t('orders:student.paymentContinueFailed'));
     } finally {
       paymentRetryInFlightRef.current.delete(orderId);
       setRetryingPaymentId('');
@@ -1551,6 +1770,10 @@ export function StudentOrdersPage() {
       }
       const added = addItems(selections, () => window.confirm(t('orders:cart.differentShopConfirm')));
       if (!added) return;
+      if (order.status === 'CANCELLED') {
+        navigate('/cart');
+        return;
+      }
       setReorderMessage(unavailable.length
         ? t('orders:student.repeatSomeUnavailable', { items: unavailable.join(', ') })
         : t('orders:student.repeatAdded'));
@@ -1606,48 +1829,31 @@ export function StudentOrdersPage() {
   }, [pickupOrderId, pickupOrderTab]);
 
   return (
-    <div className="space-y-5">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="text-xl font-bold text-slate-900">{t('student:orders.title')}</h2>
-      </div>
+    <div className="mx-auto w-full max-w-3xl space-y-4">
+      <h1 className="text-2xl font-bold tracking-tight text-stone-950">{t('student:orders.title')}</h1>
 
-      {paymentState === 'paid' && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">
+      {showPaymentSuccess && paymentState === 'paid' && (
+        <div role="status" className="fixed right-4 top-20 z-40 max-w-[calc(100vw-2rem)] rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900 shadow-md">
           {confirmedOrderToken
             ? t('orders:student.paymentVerifiedWithToken', { token: confirmedOrderToken })
             : t('orders:student.paymentVerifiedNotice')}
         </div>
       )}
 
-      {paymentState === 'failed' && (
+      {paymentState === 'failed' && orders.length > 0 && !orders.some((order) => order.id === paymentOrderIdRef.current) && (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950">
           <p className="font-semibold">{t('orders:student.paymentUnsuccessful')}</p>
-          <p className="mt-1">{retryablePaymentIds.has(paymentOrderIdRef.current)
-            ? t('orders:student.paymentRetryInstruction')
-            : t('orders:student.paymentRetryExpired')}</p>
-          {retryablePaymentIds.has(paymentOrderIdRef.current) && (
-            <button
-              type="button"
-              disabled={verifying || retryingPaymentId === paymentOrderIdRef.current}
-              onClick={() => handleRetryPayment(paymentOrderIdRef.current)}
-              className="mt-3 min-h-11 rounded-lg bg-emerald-800 px-4 py-2 font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
-            >
-              {retryingPaymentId === paymentOrderIdRef.current ? t('orders:student.retryingPayment') : t('orders:student.retryPayment')}
-            </button>
-          )}
+          <button type="button" disabled={verifying} onClick={handleRetryOrders} className="mt-2 min-h-11 rounded-lg border border-red-300 px-4 py-2 font-semibold hover:bg-red-100 disabled:opacity-60">{t('orders:student.verifyPaymentBtn')}</button>
         </div>
       )}
 
-      {isPaymentRecovery && (
+      {isPaymentRecovery && orders.length > 0 && !orders.some((order) => order.id === paymentOrderIdRef.current) && (
         <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <p>{t(paymentState === 'retrieving' ? 'orders:student.paymentRetrieving' : 'orders:student.paymentChecking')}</p>
-          <button type="button" disabled={verifying} onClick={handleRetryOrders} className="mt-2 min-h-11 rounded-lg border border-amber-400 bg-white px-4 py-2 font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60">
-            {verifying ? t('orders:student.checkingAgain') : t('orders:student.verifyPaymentBtn')}
-          </button>
         </div>
       )}
 
-      {paymentState === 'unconfirmed' && (
+      {paymentState === 'unconfirmed' && orders.length > 0 && !orders.some((order) => order.id === paymentOrderIdRef.current) && (
         <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <p>{t('orders:student.paymentNotConfirmed')}</p>
           <button type="button" disabled={verifying} onClick={handleRetryOrders} className="mt-2 min-h-11 rounded-lg border border-amber-400 bg-white px-4 py-2 font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60">
@@ -1656,13 +1862,15 @@ export function StudentOrdersPage() {
         </div>
       )}
 
+      {paymentCheckNotice && !['failed', 'unconfirmed'].includes(paymentState) && orders.length > 0 && !orders.some((order) => order.id === paymentOrderIdRef.current) && <p role="status" className="rounded-lg border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-800">{paymentCheckNotice}</p>}
+
       {notice && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
           {notice}
         </div>
       )}
 
-      {orderError && !isPaymentRecovery && (
+      {orderError && (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
           {orderError} <button type="button" onClick={handleRetryOrders} className="ml-2 min-h-11 font-semibold underline">{t('orders:student.retryOrder')}</button>
         </div>
@@ -1670,13 +1878,18 @@ export function StudentOrdersPage() {
 
       {orderListState === 'loading' ? (
         <LoadingState label={t('common:loading')} />
+      ) : orderListState === 'recovering' ? (
+        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+          <p>{paymentCheckNotice || t('orders:student.orderDetailsUnavailable')}</p>
+          <button type="button" disabled={verifying} onClick={handleRetryOrders} className="min-h-11 rounded-lg border border-amber-600 px-4 py-2 font-semibold hover:bg-amber-100 disabled:opacity-60">{verifying ? t('orders:student.checkingAgain') : t('orders:student.verifyPaymentBtn')}</button>
+        </div>
       ) : orderListState === 'empty' ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
           {t('student:orders.empty')}
         </div>
       ) : orderListState === 'orders' ? (
         <div className="space-y-4">
-          <div role="tablist" aria-label={t('orders:student.orderTabs')} className="inline-flex max-w-full rounded-lg bg-stone-100 p-1">
+          <div role="tablist" aria-label={t('orders:student.orderTabs')} className="inline-flex max-w-full rounded-xl bg-stone-100 p-1">
             {['active', 'history'].map((tab) => {
               const selected = activeOrderTab === tab;
               const count = orderGroups[tab].length;
@@ -1689,7 +1902,7 @@ export function StudentOrdersPage() {
                   aria-selected={selected}
                   aria-controls={`student-orders-${tab}-panel`}
                   onClick={() => setActiveOrderTab(tab)}
-                  className={`min-h-11 rounded-md px-3 text-sm font-semibold sm:px-4 ${selected ? 'bg-white text-stone-950 shadow-xs' : 'text-stone-600 hover:text-stone-950'}`}
+                  className={`min-h-11 rounded-lg px-3 text-sm font-semibold transition-colors sm:px-4 ${selected ? 'bg-white text-stone-950 shadow-xs' : 'text-stone-600 hover:text-stone-950'}`}
                 >
                   {t(`orders:student.${tab === 'active' ? 'activeOrders' : 'orderHistory'}`)} <span className="ml-1 text-xs">{formatNumber(count, i18n.language)}</span>
                 </button>
@@ -1703,45 +1916,40 @@ export function StudentOrdersPage() {
                 {t(`orders:student.${activeOrderTab === 'active' ? 'noActiveOrders' : 'noOrderHistory'}`)}
               </div>
             ) : visibleOrders.map((order) => (
-              <article key={order.id} id={`pickup-order-${order.id}`} tabIndex={-1} className="scroll-mt-20 space-y-3 rounded-xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
+              <article key={order.id} id={`pickup-order-${order.id}`} tabIndex={-1} className={`scroll-mt-20 space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs transition-shadow hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-700 ${activeOrderTab === 'history' ? '' : 'sm:p-5'}`}>
                 <header className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">{t('orders:student.orderToken')}</p>
-                    <p className="mt-0.5 text-3xl font-extrabold leading-9 tracking-tight text-emerald-900">
-                      {formatOrderToken(order) || t('orders:student.tokenPending')}
-                    </p>
-                    <p className="break-words text-sm font-semibold text-stone-900">{getLocalizedText(order.shops, 'name_en', 'name_hi', i18n.language)}</p>
+                    {order.payment_status === 'PAID' && formatOrderToken(order) ? <>
+                      <p className="text-xs font-semibold text-stone-600">{t('orders:student.orderToken')}</p>
+                      <p className={`mt-0.5 font-extrabold tabular-nums tracking-tight text-emerald-900 ${activeOrderTab === 'history' ? 'text-2xl leading-8' : 'text-4xl leading-10'}`}>{formatOrderToken(order)}</p>
+                    </> : order.status === 'PENDING_PAYMENT' && <p className="text-base font-bold text-amber-900">{t('orders:student.paymentIncomplete')}</p>}
+                    <p className="mt-1 break-words text-sm font-semibold text-stone-900">{getLocalizedText(order.shops, 'name_en', 'name_hi', i18n.language)}</p>
                     <p className="text-xs leading-5 text-stone-600">{formatDateTimeIST(order.placed_at, i18n.language)}</p>
                   </div>
 
-                  <div className="flex max-w-full flex-wrap gap-2">
-                    <span className="rounded-full bg-stone-100 px-3 py-1.5 text-xs font-bold text-stone-800">{t(`orders:status.${order.status}`)}</span>
-                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${
-                      order.payment_status === 'PAID'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : order.payment_status === 'FAILED'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-amber-100 text-amber-900'
-                    }`}>
-                      {t(`orders:paymentStatus.${order.payment_status}`)}
-                    </span>
+                  <div className="flex max-w-full flex-wrap items-center gap-1.5">
+                    <span className={`max-w-full rounded-full px-3 py-1 text-xs font-bold ${getOrderCardStatusTone(order)}`}>{getOrderCardStatus(order, t)}</span>
+                    {['REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'].includes(order.payment_status) && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">{t(`orders:paymentStatus.${order.payment_status}`)}</span>}
                   </div>
                 </header>
 
-                <StudentOrderProgress
+                {activeOrderTab === 'active' && <StudentOrderProgress
                   order={order}
                   aheadCount={queueEstimates[order.id]}
                   queueError={queueError}
                   t={t}
                   language={i18n.language}
-                />
+                />}
 
                 <ul className="divide-y divide-stone-100 text-sm">
                   {(order.order_items || []).map((item) => (
-                    <li key={item.id} className="flex items-start justify-between gap-3 py-2">
-                      <span className="min-w-0 break-words text-stone-800">
-                        {getLocalizedText(item, 'name_snapshot_en', 'name_snapshot_hi', i18n.language)} × {formatNumber(item.quantity, i18n.language)}
-                      </span>
+                    <li key={item.id} className="flex min-w-0 items-center justify-between gap-3 py-1.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-stone-100">
+                          {(item.image_url || getDemoMenuImage(item.name_snapshot_en)) && <img src={item.image_url || getDemoMenuImage(item.name_snapshot_en)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />}
+                        </div>
+                        <span className="min-w-0 break-words text-sm font-medium leading-5 text-stone-800">{getLocalizedText(item, 'name_snapshot_en', 'name_snapshot_hi', i18n.language)} <span className="text-stone-600">× {formatNumber(item.quantity, i18n.language)}</span></span>
+                      </div>
                       <span className="shrink-0 font-semibold text-stone-900">{formatCurrencyPaise(item.line_total_paise, i18n.language)}</span>
                     </li>
                   ))}
@@ -1758,29 +1966,28 @@ export function StudentOrdersPage() {
                   </p>
                 )}
 
+                {paymentCheckNotice && order.id === paymentOrderIdRef.current && <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-800">{paymentCheckNotice}</p>}
+
                 {order.status === 'COMPLETED' && order.payment_status === 'PAID' && (
                   <div className="space-y-2">
-                    <button type="button" disabled={Boolean(reorderingOrderId)} onClick={() => handleRepeatOrder(order)} className="min-h-11 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-bold text-emerald-900 hover:bg-emerald-50 disabled:opacity-60">
+                    <button type="button" disabled={Boolean(reorderingOrderId)} onClick={() => handleRepeatOrder(order)} className="min-h-11 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-bold text-emerald-900 transition-colors hover:bg-emerald-50 disabled:opacity-60">
                       {reorderingOrderId === order.id ? t('orders:student.repeatingOrder') : t('orders:student.repeatOrder')}
                     </button>
                     {reorderMessage && reorderMessageOrderId === order.id && <p role="status" className="text-sm leading-5 text-stone-700">{reorderMessage}</p>}
                   </div>
                 )}
 
-                {order.payment_status === 'PAID' && (
+                {['queue', 'preparing', 'ready'].includes(getStudentOrderProgress(order)) && (
                   <div>
                     <button
                       type="button"
                       aria-expanded={Boolean(qrState[order.id]?.open)}
                       onClick={() => handleToggleQr(order.id)}
-                      className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-900"
+                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                     >
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM20 14v3M14 20h3M20 20h1" /></svg>
                       {qrState[order.id]?.open ? t('qr:student.hideQrBtn') : t('qr:student.showQrBtn')}
                     </button>
-
-                    {['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) && (
-                      <PickupTicketEmail orderId={order.id} shopId={order.shop_id} />
-                    )}
 
                     {qrState[order.id]?.open && (
                       <section aria-label={t('qr:student.ticketTitle')} className="qr-code-surface mt-3 rounded-xl p-4 sm:p-6">
@@ -1817,32 +2024,46 @@ export function StudentOrdersPage() {
                   <OrderRatingCard order={order} t={t} onSubmit={handleSubmitRating} />
                 )}
 
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {order.status === 'PENDING_PAYMENT' && retryablePaymentIds.has(order.id) && (
+                {(order.status === 'PENDING_PAYMENT' || (order.status === 'CANCELLED' && ['UNPAID', 'INITIATED', 'FAILED'].includes(order.payment_status))) && <div className="flex flex-wrap gap-2 pt-1">
+                  {order.status === 'PENDING_PAYMENT' && ['UNPAID', 'INITIATED', 'FAILED'].includes(order.payment_status) && paymentActions[order.id]?.continueAvailable !== false && (
                     <button
                       type="button"
                       disabled={verifying || Boolean(retryingPaymentId)}
-                      onClick={() => handleRetryPayment(order.id)}
+                      onClick={() => handleContinuePayment(order.id)}
                       className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
                     >
-                      {retryingPaymentId === order.id ? t('orders:student.retryingPayment') : t('orders:student.retryPayment')}
+                      {retryingPaymentId === order.id ? t('orders:student.retryingPayment') : t(order.payment_status === 'FAILED' ? 'orders:student.retryPayment' : 'orders:student.continuePayment')}
                     </button>
                   )}
-                  {order.status === 'PENDING_PAYMENT' && !retryablePaymentIds.has(order.id) && (
+                  {order.status === 'PENDING_PAYMENT' && (
                     <button
                       type="button"
-                      disabled={verifying}
+                      disabled={verifying || Boolean(retryingPaymentId)}
                       onClick={() => verifyAndLoadPaymentOrder(order.id)}
-                      className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
+                      className="min-h-11 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60"
                     >
                       {verifying ? t('orders:student.checkingAgain') : t('orders:student.verifyPaymentBtn')}
                     </button>
                   )}
-                  {(order.status === 'PENDING_PAYMENT' || order.status === 'NEW') && (
+                  {order.status === 'CANCELLED' && ['UNPAID', 'INITIATED', 'FAILED'].includes(order.payment_status) && (
+                    <button type="button" disabled={Boolean(reorderingOrderId)} onClick={() => handleRepeatOrder(order)} className="min-h-11 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-semibold text-emerald-900 transition-colors hover:bg-emerald-50 disabled:opacity-60">{reorderingOrderId === order.id ? t('orders:student.repeatingOrder') : t('orders:student.orderAgain')}</button>
+                  )}
+                </div>}
+                <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 border-t border-stone-100 pt-2">
+                  <details className="group min-w-0 flex-1 text-sm text-stone-600">
+                    <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1 font-medium transition-colors hover:text-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 [&::-webkit-details-marker]:hidden">
+                      {t('orders:student.viewOrderDetails')}
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-4 w-4 transition-transform group-open:rotate-180" stroke="currentColor" strokeWidth="1.8"><path d="m6 9 6 6 6-6" /></svg>
+                    </summary>
+                    <p className="pb-2 break-all text-xs leading-5">{t('orders:student.orderReference')}: {order.id}</p>
+                    <p className="pb-2 text-xs leading-5">{t(`orders:paymentStatus.${order.payment_status}`)}</p>
+                  </details>
+                  {(order.status === 'NEW' || (order.status === 'PENDING_PAYMENT' && paymentActions[order.id]?.cancelAvailable !== false)) && (
                     <button
                       type="button"
+                      disabled={verifying || Boolean(retryingPaymentId)}
                       onClick={() => handleCancel(order.id)}
-                      className="min-h-11 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50"
+                      className="min-h-11 rounded-lg px-2 text-sm font-semibold text-red-800 transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 disabled:opacity-60"
                     >
                       {t('orders:student.cancelOrderBtn')}
                     </button>
@@ -1857,6 +2078,101 @@ export function StudentOrdersPage() {
   );
 }
 
+function StudentExpenseSummary({ studentId }) {
+  const { t, i18n } = useTranslation(['student', 'common']);
+  const [state, setState] = useState({ loading: true, error: false, orders: [] });
+  useEffect(() => {
+    if (!studentId) return undefined;
+    let active = true;
+    fetchStudentOrders(studentId).then((result) => {
+      if (!active) return;
+      setState({ loading: false, error: Boolean(result.error), orders: result.data || [] });
+    }).catch(() => {
+      if (active) setState({ loading: false, error: true, orders: [] });
+    });
+    return () => { active = false; };
+  }, [studentId]);
+  const monthKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date());
+  const monthOrders = state.orders.filter((order) => order.placed_at
+    && new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date(order.placed_at)) === monthKey);
+  const paidOrders = monthOrders.filter((order) => ['PAID', 'REFUND_PENDING', 'REFUND_ELIGIBLE', 'REFUNDED'].includes(order.payment_status));
+  const grossPaidPaise = paidOrders.reduce((sum, order) => sum + Number(order.total_paise || 0), 0);
+  const refundDetailsUnavailable = paidOrders.length > 0 && paidOrders.some((order) => order.refund_amount_paise == null || !Number.isFinite(Number(order.refund_amount_paise)));
+
+  return <section className="rounded-xl border border-stone-200 bg-white p-4 shadow-xs" aria-labelledby="student-expense-heading">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2 id="student-expense-heading" className="font-semibold text-stone-950">{t('profile.expensesTitle')}</h2>
+        <p className="mt-1 text-sm text-stone-600">{t('profile.monthlyFoodSpend')}</p>
+        <p className="mt-1 text-xl font-bold tabular-nums text-emerald-900">{state.loading ? t('common:loading') : state.error ? '—' : formatCurrencyPaise(grossPaidPaise, i18n.language)}</p>
+        {!state.loading && (state.error ? <p role="status" className="text-xs text-stone-600">{t('profile.expensesUnavailable')}</p>
+          : refundDetailsUnavailable ? <p className="text-xs leading-5 text-amber-800">{t('profile.grossBeforeRefunds')}</p>
+            : <p className="text-xs text-stone-600">{t('profile.verifiedPaymentTotal')}</p>)}
+      </div>
+      <Link to="/student/orders" className="inline-flex min-h-11 items-center rounded-lg border border-stone-300 px-3 text-sm font-semibold text-stone-800 hover:bg-stone-50">{t('profile.viewSpending')}</Link>
+    </div>
+  </section>;
+}
+
+function StudentFavoritesPanel({ studentId }) {
+  const { t, i18n } = useTranslation(['student', 'orders', 'common', 'menu']);
+  const { addItem } = useCart();
+  const [state, setState] = useState({ loading: true, error: false, ids: [], items: [] });
+  useEffect(() => {
+    if (!studentId) return undefined;
+    let active = true;
+    Promise.all([fetchStudentFavorites(studentId), fetchPublicMenu()]).then(([favorites, menu]) => {
+      if (!active) return;
+      setState({
+        loading: false,
+        error: Boolean(favorites.error || menu.error),
+        ids: (favorites.data || []).map((row) => row.food_item_id),
+        items: menu.items || []
+      });
+    }).catch(() => { if (active) setState((current) => ({ ...current, loading: false, error: true })); });
+    return () => { active = false; };
+  }, [studentId]);
+
+  async function remove(itemId) {
+    const { error } = await removeStudentFavorite(studentId, itemId);
+    if (!error) setState((current) => ({ ...current, ids: current.ids.filter((id) => id !== itemId) }));
+  }
+
+  const favorites = state.ids.map((id) => ({ id, item: state.items.find((entry) => entry.id === id) || null }));
+  return <section className="rounded-xl border border-stone-200 bg-white p-4" aria-labelledby="student-favorites-heading">
+    <h2 id="student-favorites-heading" className="font-semibold text-stone-950">{t('student:favorites.title')}</h2>
+    {state.loading ? <p className="mt-2 text-sm text-stone-600">{t('common:loading')}</p>
+      : state.error ? <p role="status" className="mt-2 text-sm text-stone-600">{t('student:favorites.loadError')}</p>
+        : favorites.length === 0 ? <p className="mt-2 text-sm text-stone-600">{t('student:favorites.empty')}</p>
+          : <ul className="mt-3 divide-y divide-stone-100">
+            {favorites.map(({ id, item }) => <li key={id} className="flex min-w-0 items-center gap-3 py-3 first:pt-0 last:pb-0">
+              {item?.image_url && <img src={item.image_url} alt="" loading="lazy" decoding="async" className="h-12 w-12 shrink-0 rounded-lg object-cover" />}
+              <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-stone-950">{item ? getLocalizedText(item, 'name_en', 'name_hi', i18n.language) : t('student:favorites.itemUnavailable')}</p>
+                <p className="text-sm font-bold text-emerald-900">{item ? formatCurrencyPaise(item.price_paise, i18n.language) : '—'}</p>
+                <p className={`text-xs ${item?.is_available ? 'text-emerald-800' : 'text-stone-600'}`}>{item?.is_available ? t('menu:student.availableTag') : t('student:favorites.itemUnavailable')}</p></div>
+              {item?.is_available && <button type="button" onClick={() => addItem(item, () => window.confirm(t('orders:cart.differentShopConfirm')), getAvailableStock(item))} className="min-h-10 shrink-0 rounded-lg bg-emerald-800 px-3 text-xs font-semibold text-white">{t('orders:cart.addToCart')}</button>}
+              <button type="button" onClick={() => { void remove(id); }} aria-label={t('student:favorites.remove', { name: item ? getLocalizedText(item, 'name_en', 'name_hi', i18n.language) : t('student:favorites.itemUnavailable') })} className="min-h-10 min-w-10 shrink-0 rounded-lg border border-stone-300 px-2 text-lg text-stone-700">×</button>
+            </li>)}
+          </ul>}
+  </section>;
+}
+
+function ProfileRow({ icon, title, hint, onClick, to, danger = false }) {
+  const paths = {
+    orders: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></>,
+    favorites: <path d="M20.8 8.8c0 5.1-8.8 11-8.8 11s-8.8-5.9-8.8-11a4.7 4.7 0 0 1 8.8-2.1 4.7 4.7 0 0 1 8.8 2.1Z" />,
+    expenses: <><rect x="3" y="5" width="18" height="15" rx="2" /><path d="M3 9h18M16 14h3" /></>,
+    personal: <><circle cx="12" cy="8" r="3" /><path d="M5 21a7 7 0 0 1 14 0" /></>,
+    security: <><path d="M12 2 4 6v6c0 5 3.5 8 8 10 4.5-2 8-5 8-10V6l-8-4Z" /><path d="m9 12 2 2 4-4" /></>,
+    language: <><path d="M3 5h11M8 3v2m4 0c-1 4-3 7-7 9m1-6c1 3 3 5 6 7M14 21l4-10 4 10m-6-4h4" /></>,
+    appearance: <path d="M20 15A8 8 0 0 1 9 4 8 8 0 1 0 20 15Z" />,
+    signout: <><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M14 8l4 4-4 4M9 12h9" /></>
+  };
+  const content = <><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-stone-800"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[icon]}</svg></span><span className="min-w-0 flex-1"><span className={`block text-sm font-bold ${danger ? 'text-red-700' : 'text-stone-950'}`}>{title}</span><span className="block text-xs leading-5 text-stone-600">{hint}</span></span><span aria-hidden="true" className="text-xl text-stone-500">›</span></>;
+  const className = "flex min-h-16 w-full items-center gap-3 border-t border-stone-100 px-4 py-2.5 text-left hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-700";
+  return to ? <Link to={to} className={className}>{content}</Link> : <button type="button" onClick={onClick} className={className}>{content}</button>;
+}
+
 export function StudentProfilePage() {
   const { t, i18n } = useTranslation(['student', 'common', 'auth', 'errors']);
   const {
@@ -1867,8 +2183,10 @@ export function StudentProfilePage() {
     updateEmail,
     updatePassword,
     requestPasswordReset,
-    sendReauthenticationCode
+    sendReauthenticationCode,
+    changeAppLanguage
   } = useAuth();
+  const { preference, setThemePreference } = useTheme();
   const navigate = useNavigate();
   const [fullName, setFullName] = useState(profile?.full_name || '');
   const [phone, setPhone] = useState(profile?.phone || '');
@@ -1890,6 +2208,9 @@ export function StudentProfilePage() {
   const [reauthCode, setReauthCode] = useState('');
   const [reauthCodeSent, setReauthCodeSent] = useState(false);
   const [sendingReauthCode, setSendingReauthCode] = useState(false);
+  const [panel, setPanel] = useState('');
+
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [panel]);
 
   async function handleSignOut() {
     setProfileMessage(null);
@@ -2120,16 +2441,37 @@ export function StudentProfilePage() {
     );
   }
 
+  const name = profile?.full_name?.trim() || t('student:profile.studentAccount');
+  const parts = name.split(/\s+/).filter(Boolean);
+  const initials = (parts.length > 1 ? `${parts[0][0]}${parts.at(-1)[0]}` : name.slice(0, 2)).toLocaleUpperCase(i18n.language === 'hi' ? 'hi-IN' : 'en-IN');
+  const panelTitles = { expenses: t('student:profile.expensesTitle'), favorites: t('student:favorites.title'), personal: t('student:profile.personalInfo'), security: t('student:profile.accountSecurity'), language: t('student:profile.language'), appearance: t('student:profile.appearance') };
+
   return (
-    <div className="mx-auto max-w-3xl space-y-4 pb-4">
-      <div>
+    <div className="mx-auto max-w-2xl scroll-mt-20 space-y-4 pb-6 pt-1">
+      {panel ? <div className="flex items-center gap-3"><button type="button" onClick={() => setPanel('')} className="inline-flex min-h-11 items-center rounded-lg border border-stone-300 px-3 text-sm font-semibold text-stone-800 hover:bg-stone-100">← {t('student:profile.backToProfile')}</button><h1 className="text-xl font-bold text-stone-950">{panelTitles[panel]}</h1></div> : <>
         <h1 className="text-xl font-bold text-stone-950">{t('student:profile.title')}</h1>
-        <p className="mt-1 text-sm leading-5 text-stone-600">{t('student:profile.description')}</p>
-      </div>
+        <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
+          <div className="flex items-center gap-3 px-4 py-4">
+            <span aria-hidden="true" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-lg font-bold text-emerald-900">{initials}</span>
+            <div className="min-w-0 flex-1"><h2 className="truncate text-lg font-bold text-stone-950">{name}</h2><p className="text-sm text-stone-600">{t('student:profile.studentAccount')}</p><button type="button" onClick={() => { setEditing(true); setPanel('personal'); }} className="min-h-11 text-sm font-semibold text-emerald-800 hover:underline">{t('student:profile.editProfile')}</button></div>
+          </div>
+          <ProfileRow icon="orders" title={t('student:profile.myOrders')} hint={t('student:profile.myOrdersHint')} to="/student/orders" />
+          <ProfileRow icon="expenses" title={t('student:profile.expensesTitle')} hint={t('student:profile.expensesHint')} onClick={() => setPanel('expenses')} />
+          <ProfileRow icon="favorites" title={t('student:favorites.title')} hint={t('student:favorites.profileHint')} onClick={() => setPanel('favorites')} />
+          <ProfileRow icon="personal" title={t('student:profile.personalInfo')} hint={t('student:profile.personalInfoRowHint')} onClick={() => setPanel('personal')} />
+          <ProfileRow icon="security" title={t('student:profile.accountSecurity')} hint={t('student:profile.accountSecurityHint')} onClick={() => setPanel('security')} />
+          <ProfileRow icon="language" title={t('student:profile.language')} hint={t('student:profile.languageHint')} onClick={() => setPanel('language')} />
+          <ProfileRow icon="appearance" title={t('student:profile.appearance')} hint={t('student:profile.appearanceHint')} onClick={() => setPanel('appearance')} />
+          <ProfileRow icon="signout" title={t('common:signOut')} hint="" onClick={handleSignOut} danger />
+        </section>
+      </>}
+
+      {panel === 'expenses' && <StudentExpenseSummary studentId={profile?.id} />}
+      {panel === 'favorites' && <StudentFavoritesPanel studentId={profile?.id} />}
 
       {profileMessage && <p role={profileMessage.ok ? 'status' : 'alert'} className={`rounded-lg border px-4 py-3 text-sm ${profileMessage.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'}`}>{profileMessage.text}</p>}
 
-      <section className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+      {panel === 'personal' && <section className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-stone-950">{t('student:profile.personalInfo')}</h2>
@@ -2179,9 +2521,9 @@ export function StudentProfilePage() {
           </dl>
         )}
         {profileMessage && !editing && <p role={profileMessage.ok ? 'status' : 'alert'} className={`text-sm ${profileMessage.ok ? 'text-emerald-800' : 'text-red-800'}`}>{profileMessage.text}</p>}
-      </section>
+      </section>}
 
-      <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+      {panel === 'security' && <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
         <div>
           <h2 className="text-base font-bold text-stone-950">{t('student:profile.emailSection')}</h2>
           <p className="mt-1 break-words text-sm leading-5 text-stone-600">{t('student:profile.emailChangeHint')}</p>
@@ -2202,9 +2544,9 @@ export function StudentProfilePage() {
             {emailUpdating ? t('student:profile.updatingEmail') : t('student:profile.changeEmail')}
           </button>
         </form>
-      </section>
+      </section>}
 
-      <section className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+      {panel === 'security' && <section className="space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
         <div>
           <h2 className="text-base font-bold text-stone-950">{t('student:profile.securityTitle')}</h2>
           <p className="mt-1 text-sm leading-5 text-stone-600">{t('student:profile.securityHint')}</p>
@@ -2242,25 +2584,14 @@ export function StudentProfilePage() {
             {resettingPassword ? t('auth:resetSending') : t('student:profile.resetPassword')}
           </button>
         </div>
-      </section>
+      </section>}
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
-        <div>
-          <h2 className="text-base font-bold text-stone-950">{t('student:profile.preferencesTitle')}</h2>
-          <p className="mt-1 text-sm text-stone-600">{t('student:profile.preferencesHint')}</p>
-        </div>
-        <DisplayPreferences />
-      </section>
-
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
-        <div>
-          <h2 className="text-base font-bold text-stone-950">{t('student:profile.sessionTitle')}</h2>
-          <p className="mt-1 text-sm text-stone-600">{profile?.email || '—'}</p>
-        </div>
-        <button type="button" onClick={handleSignOut} className="min-h-11 w-full rounded-lg border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-50 sm:w-auto">
-          {t('common:signOut')}
-        </button>
-      </section>
+      {panel === 'language' && <section className="grid gap-2 rounded-xl border border-stone-200 bg-white p-4">
+        {['en', 'hi'].map((language) => <button key={language} type="button" onClick={() => changeAppLanguage(language)} aria-pressed={i18n.language === language} className={`min-h-12 rounded-lg border px-4 text-left text-sm font-semibold ${i18n.language === language ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-stone-300 text-stone-800 hover:bg-stone-50'}`}>{language === 'en' ? 'English' : 'हिन्दी'}</button>)}
+      </section>}
+      {panel === 'appearance' && <section className="grid gap-2 rounded-xl border border-stone-200 bg-white p-4">
+        {['system', 'light', 'dark'].map((theme) => <button key={theme} type="button" onClick={() => setThemePreference(theme)} aria-pressed={preference === theme} className={`min-h-12 rounded-lg border px-4 text-left text-sm font-semibold ${preference === theme ? 'border-emerald-700 bg-emerald-50 text-emerald-900' : 'border-stone-300 text-stone-800 hover:bg-stone-50'}`}>{t(`common:appearance.${theme}`)}</button>)}
+      </section>}
     </div>
   );
 }

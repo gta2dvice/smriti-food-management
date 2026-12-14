@@ -48,7 +48,22 @@ Deno.serve(async (req: Request) => {
     if (role !== 'STUDENT') {
       return jsonResponse({ error: 'FORBIDDEN', message: 'Only students can start food-order payments.' }, 403);
     }
+
+    // Server-side maintenance gate for both first-time checkout and Retry Payment.
+    // Payment verification and Cashfree webhooks use separate functions and remain available.
+    if (Deno.env.get('CASHFREE_CHECKOUT_ENABLED')?.trim().toLowerCase() === 'false') {
+      return jsonResponse(
+        { error: 'CHECKOUT_MAINTENANCE', message: 'Checkout is temporarily unavailable. Please try again shortly.' },
+        503
+      );
+    }
+
     const body = await req.json().catch(() => null);
+    const checkoutIntents = [body?.order_id, body?.replace_order_id, body?.cancel_order_id]
+      .filter((value) => value !== undefined && value !== null);
+    if (checkoutIntents.length > 1) {
+      return jsonResponse({ error: 'INVALID_REQUEST', message: 'Choose one checkout action.' }, 400);
+    }
 
     const cfClientId = Deno.env.get('CASHFREE_APP_ID');
     const cfClientSecret = Deno.env.get('CASHFREE_SECRET_KEY');
@@ -82,8 +97,11 @@ Deno.serve(async (req: Request) => {
       if (!order || order.student_id !== callerId) {
         return jsonResponse({ error: 'ORDER_NOT_FOUND', message: 'Order not found.' }, 404);
       }
+      if (order.payment_status === 'PAID') {
+        return jsonResponse({ existing_order: true, order_id: order.id, payment_status: 'PAID', total_paise: order.total_paise, message: 'This order was already paid. Check My Orders.' }, 200);
+      }
       if (order.status !== 'PENDING_PAYMENT' ||
-          !['FAILED', 'INITIATED'].includes(order.payment_status)) {
+          !['UNPAID', 'FAILED', 'INITIATED'].includes(order.payment_status)) {
         return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'Check this order’s payment status before retrying.' }, 409);
       }
 
@@ -128,7 +146,12 @@ Deno.serve(async (req: Request) => {
         if (error || data?.rejected) {
           return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'Payment needs support review. No new checkout was started.' }, 502);
         }
-        return jsonResponse({ existing_order: true, order_id: order.id, message: 'Payment status was refreshed. Check Orders for the latest result.' }, 200);
+        const { data: refreshedOrder, error: refreshError } = await adminClient.from('orders')
+          .select('payment_status').eq('id', order.id).single();
+        if (refreshError || !refreshedOrder) {
+          return jsonResponse({ error: 'ORDER_REFRESH_FAILED', order_id: order.id, message: 'The payment was checked, but the order must be refreshed.' }, 503);
+        }
+        return jsonResponse({ existing_order: true, order_id: order.id, payment_status: refreshedOrder.payment_status, total_paise: order.total_paise, message: 'Payment status was refreshed. Check Orders for the latest result.' }, 200);
       }
       if (!isCashfreeOrderRetryable(evidence.order, evidence.attemptState)) {
         return jsonResponse({ error: 'PAYMENT_RETRY_NOT_AVAILABLE', message: 'A payment attempt is still being verified. Please check Orders again shortly.' }, 409);
@@ -143,6 +166,7 @@ Deno.serve(async (req: Request) => {
       }
 
       return jsonResponse({
+        existing_order: true,
         order_id: order.id,
         order_number: order.order_number,
         total_paise: order.total_paise,
@@ -152,11 +176,19 @@ Deno.serve(async (req: Request) => {
       }, 200);
     }
 
-    if (!body || !body.shop_id || !Array.isArray(body.items) || body.items.length === 0) {
+    const cancelOrderId = body?.cancel_order_id;
+    const replaceOrderId = body?.replace_order_id;
+    const requestedTargetOrderId = cancelOrderId || replaceOrderId;
+    if (requestedTargetOrderId &&
+        (typeof requestedTargetOrderId !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestedTargetOrderId))) {
+      return jsonResponse({ error: 'INVALID_REQUEST', message: 'A valid order reference is required.' }, 400);
+    }
+    if (!cancelOrderId && (!body || !body.shop_id || !Array.isArray(body.items) || body.items.length === 0)) {
       return jsonResponse({ error: 'INVALID_REQUEST', message: 'shop_id and non-empty items are required.' }, 400);
     }
 
-    const { data: existingPendingOrder } = await adminClient
+    const { data: existingPendingOrder, error: existingPendingError } = await adminClient
       .from('orders')
       .select('id, order_number, status, payment_status, total_paise, checkout_expires_at')
       .eq('student_id', callerId)
@@ -165,19 +197,47 @@ Deno.serve(async (req: Request) => {
       .order('placed_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (existingPendingError) {
+      return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'Your earlier checkout could not be checked. Please try again.' }, 503);
+    }
+
+    if (requestedTargetOrderId && (!existingPendingOrder || existingPendingOrder.id !== requestedTargetOrderId)) {
+      const { data: targetOrder, error: targetError } = await adminClient.from('orders')
+        .select('id, student_id, status, payment_status, total_paise')
+        .eq('id', requestedTargetOrderId).maybeSingle();
+      if (targetError || !targetOrder || targetOrder.student_id !== callerId) {
+        return jsonResponse({ error: 'ORDER_NOT_FOUND', message: 'Order not found.' }, 404);
+      }
+      if (['PAID', 'REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'].includes(targetOrder.payment_status)) {
+        return jsonResponse({ existing_order: true, order_id: targetOrder.id, payment_status: targetOrder.payment_status, total_paise: targetOrder.total_paise, message: 'This order was already paid. Check My Orders.' }, 200);
+      }
+      if (targetOrder.status !== 'CANCELLED') {
+        return jsonResponse({ error: 'CHECKOUT_RECOVERY_PENDING', order_id: requestedTargetOrderId, message: 'This checkout still needs payment review. Check My Orders again.' }, 409);
+      }
+      if (existingPendingOrder) {
+        return jsonResponse({ error: 'ACTIVE_CHECKOUT_EXISTS', order_id: existingPendingOrder.id, message: 'Another checkout is already active.' }, 409);
+      }
+      if (cancelOrderId) {
+        return jsonResponse({ cancelled: true, order_id: targetOrder.id, order_status: 'CANCELLED' }, 200);
+      }
+      // A repeated replacement request may have already cancelled the old
+      // checkout. The unique active-checkout index still prevents two new ones.
+    }
     if (existingPendingOrder) {
       const { data: existingPayment } = await adminClient.from('payments')
         .select('provider_order_id, amount_paise, currency')
         .eq('order_id', existingPendingOrder.id)
         .order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (!existingPayment) {
+      if (!existingPayment || existingPayment.amount_paise !== existingPendingOrder.total_paise ||
+          existingPayment.currency !== 'INR') {
         return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'An earlier checkout is being recovered. Check Orders before starting another payment.', order_id: existingPendingOrder.id }, 503);
       }
       const evidence = await terminateExpiredCashfreeOrder({
         baseUrl: getCashfreeBaseUrl(cfMode), providerOrderId: existingPayment.provider_order_id,
         amountPaise: existingPayment.amount_paise, currency: existingPayment.currency,
         clientId: cfClientId, clientSecret: cfClientSecret,
-        checkoutExpiresAt: existingPendingOrder.checkout_expires_at
+        checkoutExpiresAt: existingPendingOrder.checkout_expires_at,
+        forceTerminate: Boolean(requestedTargetOrderId)
       });
       if (!evidence.ok) {
         return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', message: 'An earlier payment is still being checked. Please check Orders shortly.', order_id: existingPendingOrder.id }, 503);
@@ -188,7 +248,12 @@ Deno.serve(async (req: Request) => {
         if (error || data?.rejected) {
           return jsonResponse({ error: 'PAYMENT_VERIFICATION_FAILED', message: 'An earlier payment needs support review. No new checkout was started.', order_id: existingPendingOrder.id }, 502);
         }
-        return jsonResponse({ existing_order: true, order_id: existingPendingOrder.id, message: 'An earlier payment was verified. Check Orders for its status.' }, 200);
+        const { data: refreshedOrder, error: refreshError } = await adminClient.from('orders')
+          .select('payment_status').eq('id', existingPendingOrder.id).single();
+        if (refreshError || !refreshedOrder) {
+          return jsonResponse({ error: 'ORDER_REFRESH_FAILED', order_id: existingPendingOrder.id, message: 'The payment was checked, but the order must be refreshed.' }, 503);
+        }
+        return jsonResponse({ existing_order: true, order_id: existingPendingOrder.id, payment_status: refreshedOrder.payment_status, total_paise: existingPendingOrder.total_paise, message: 'An earlier payment was verified. Check Orders for its status.' }, 200);
       }
       if (isCashfreeOrderTerminalEvidence(evidence.order, evidence.attemptState)) {
         const { data: finalized, error: finalizeError } = await adminClient.rpc('finalize_expired_cashfree_checkout', {
@@ -201,17 +266,33 @@ Deno.serve(async (req: Request) => {
         if (finalizeError || !finalized?.finalized) {
           return jsonResponse({ error: 'CHECKOUT_RECOVERY_PENDING', message: 'An earlier checkout is still being reconciled. Check Orders again shortly.', order_id: existingPendingOrder.id }, 503);
         }
+        if (cancelOrderId) {
+          return jsonResponse({ cancelled: true, order_id: existingPendingOrder.id, order_status: 'CANCELLED' }, 200);
+        }
         // The unique checkout slot was released only after terminal provider
         // evidence. Continue with the new request below.
       } else {
+        if (requestedTargetOrderId) {
+          return jsonResponse({
+            error: 'CHECKOUT_STILL_PAYABLE', order_id: existingPendingOrder.id,
+            message: 'The earlier payment is still being processed. It cannot be safely cancelled yet.'
+          }, 409);
+        }
+        if (evidence.attemptState === 'PENDING' || evidence.attemptState === 'UNKNOWN') {
+          return jsonResponse({ error: 'PAYMENT_STATUS_UNAVAILABLE', order_id: existingPendingOrder.id, message: 'The earlier payment attempt is still being checked. Please try Check Payment Status shortly.' }, 409);
+        }
         return jsonResponse({
           existing_order: true,
-          message: evidence.attemptState === 'PENDING' || evidence.attemptState === 'UNKNOWN'
-            ? 'An earlier payment attempt is unresolved. Check Orders; a second payment was not started.'
-            : 'An earlier order is still payable. Continue from Orders before starting another checkout.',
-          order_id: existingPendingOrder.id
+          message: 'An earlier order is still payable. Continue from Orders before starting another checkout.',
+          order_id: existingPendingOrder.id,
+          payment_status: existingPendingOrder.payment_status,
+          total_paise: existingPendingOrder.total_paise
         }, 200);
       }
+    }
+
+    if (cancelOrderId) {
+      return jsonResponse({ error: 'ORDER_NOT_FOUND', message: 'Order not found.' }, 404);
     }
 
     if (!returnOrigin) {
@@ -310,6 +391,7 @@ Deno.serve(async (req: Request) => {
     try {
       const cfRes = await fetch(`${getCashfreeBaseUrl(cfMode)}/orders`, {
         method: 'POST',
+        signal: AbortSignal.timeout(7000),
         headers: {
           'Content-Type': 'application/json',
           'x-api-version': CASHFREE_API_VERSION,
@@ -334,7 +416,7 @@ Deno.serve(async (req: Request) => {
         })
       });
       createStatus = cfRes.status;
-      cfJson = await cfRes.json().catch(() => ({}));
+      cfJson = cfRes.ok ? await cfRes.json().catch(() => ({})) : {};
     } catch {
       // Network outcome is unknown: keep the unique checkout slot and stock
       // hold, then recover the deterministic provider order on the next check.

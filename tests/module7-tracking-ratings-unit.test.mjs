@@ -57,7 +57,7 @@ test('floating cart and role-specific routes remain separated', () => {
   assert.match(app, /path="\/admin" element={\s*<AdminEntry\s*\/>/);
   assert.match(publicHome, /<StudentFloatingCart \/>/);
   assert.match(studentLayout, /<StudentFloatingCart \/>/);
-  assert.match(publicHome, /<StudentSiteHeader \/>/);
+  assert.match(publicHome, /<StudentSiteHeader activeSection=\{activeSection\} \/>/);
   assert.match(studentLayout, /<StudentSiteHeader \/>/);
   assert.match(studentHeader, /to="\/student\/profile"/);
   assert.match(app, /path="\/student\/account" element={<Navigate to="\/student\/profile" replace \/>}/);

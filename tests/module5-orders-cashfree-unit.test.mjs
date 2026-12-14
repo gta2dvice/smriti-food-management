@@ -208,6 +208,8 @@ test('Cashfree payment facts require the actual provider ID, amount, currency, a
 test('Cashfree attempt classification retains pending and unknown states and distinguishes no attempts', () => {
   assert.equal(classifyCashfreeAttempts([]), 'NO_ATTEMPTS');
   assert.equal(classifyCashfreeAttempts([{ payment_status: 'FAILED' }, { payment_status: 'USER_DROPPED' }]), 'FAILED');
+  assert.equal(classifyCashfreeAttempts([{ payment_status: 'NOT_ATTEMPTED' }]), 'NO_ATTEMPTS');
+  assert.equal(classifyCashfreeAttempts([{ payment_status: 'VOID' }, { payment_status: 'CANCELLED' }]), 'FAILED');
   assert.equal(classifyCashfreeAttempts([{ payment_status: 'FAILED' }, { payment_status: 'PENDING' }]), 'PENDING');
   assert.equal(classifyCashfreeAttempts([{ payment_status: 'FAILED' }, { payment_status: 'AUTHORIZED' }]), 'UNKNOWN');
   assert.equal(classifyCashfreeAttempts([{ payment_status: 'SUCCESS' }]), 'SUCCESS');
@@ -319,6 +321,81 @@ test('expired ACTIVE Cashfree orders terminate only when every attempt is termin
   assert.equal(unresolvedCalls.includes('PATCH'), false);
 });
 
+test('explicit cart replacement terminates only an unpaid active provider order', async () => {
+  const calls = [];
+  const responses = [
+    { order_id: 'cf_order_1', order_amount: 25, order_currency: 'INR', order_status: 'ACTIVE', payment_session_id: 'old-session' },
+    [],
+    { order_status: 'TERMINATED' },
+    { order_id: 'cf_order_1', order_amount: 25, order_currency: 'INR', order_status: 'TERMINATED' },
+    []
+  ];
+  const evidence = await terminateExpiredCashfreeOrder({
+    fetchImpl: async (_url, options) => {
+      calls.push(options?.method || 'GET');
+      return new Response(JSON.stringify(responses.shift()));
+    },
+    baseUrl: 'https://cashfree.test/pg', providerOrderId: 'cf_order_1', amountPaise: 2500,
+    clientId: 'test-id', clientSecret: 'test-secret', forceTerminate: true,
+    checkoutExpiresAt: '2026-12-15T00:00:00.000Z', now: Date.parse('2026-12-14T00:00:00.000Z')
+  });
+  assert.equal(evidence.ok, true);
+  assert.equal(isCashfreeOrderTerminalEvidence(evidence.order, evidence.attemptState), true);
+  assert.equal(calls.filter((method) => method === 'PATCH').length, 1);
+
+  for (const paymentStatus of ['SUCCESS', 'PENDING']) {
+    const protectedCalls = [];
+    const protectedEvidence = await terminateExpiredCashfreeOrder({
+      fetchImpl: async (_url, options) => {
+        protectedCalls.push(options?.method || 'GET');
+        return new Response(JSON.stringify(protectedCalls.length === 1
+          ? { order_id: 'cf_order_1', order_amount: 25, order_currency: 'INR', order_status: 'ACTIVE', payment_session_id: 'old-session' }
+          : [{ payment_status: paymentStatus }]));
+      },
+      baseUrl: 'https://cashfree.test/pg', providerOrderId: 'cf_order_1', amountPaise: 2500,
+      clientId: 'test-id', clientSecret: 'test-secret', forceTerminate: true,
+      checkoutExpiresAt: '2026-12-15T00:00:00.000Z', now: Date.parse('2026-12-14T00:00:00.000Z')
+    });
+    assert.equal(protectedEvidence.attemptState, paymentStatus);
+    assert.equal(protectedCalls.includes('PATCH'), false);
+  }
+});
+
+test('a rejected termination rechecks Cashfree before cancelling an order that became paid', async () => {
+  const calls = [];
+  const responses = [
+    new Response(JSON.stringify({ order_id: 'cf_order_1', order_amount: 25, order_currency: 'INR', order_status: 'ACTIVE', payment_session_id: 'old-session' })),
+    new Response(JSON.stringify([])),
+    new Response(JSON.stringify({ message: 'Payment is complete' }), { status: 409 }),
+    new Response(JSON.stringify({ order_id: 'cf_order_1', order_amount: 25, order_currency: 'INR', order_status: 'PAID' })),
+    new Response(JSON.stringify([{ cf_payment_id: 'paid-1', payment_status: 'SUCCESS', order_id: 'cf_order_1', payment_amount: 25, payment_currency: 'INR' }]))
+  ];
+  const evidence = await terminateExpiredCashfreeOrder({
+    fetchImpl: async (_url, options) => {
+      calls.push(options?.method || 'GET');
+      return responses.shift();
+    },
+    baseUrl: 'https://cashfree.test/pg', providerOrderId: 'cf_order_1', amountPaise: 2500,
+    clientId: 'test-id', clientSecret: 'test-secret', forceTerminate: true
+  });
+  assert.equal(evidence.ok, true);
+  assert.equal(evidence.attemptState, 'SUCCESS');
+  assert.equal(isCashfreeOrderTerminalEvidence(evidence.order, evidence.attemptState), false);
+  assert.deepEqual(calls, ['GET', 'GET', 'PATCH', 'GET', 'GET']);
+});
+
+test('provider status lookup has a bounded timeout', async () => {
+  const result = await fetchCashfreeOrderAndPayments({
+    fetchImpl: async (_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }),
+    baseUrl: 'https://cashfree.test/pg', providerOrderId: 'cf_order_1', amountPaise: 2500,
+    clientId: 'test-id', clientSecret: 'test-secret', timeoutMs: 10
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'PROVIDER_TIMEOUT');
+});
+
 test('Cashfree callback uses a trusted site origin and distinct provider/Smriti order references', () => {
   const smritiOrderId = '550e8400-e29b-41d4-a716-446655440000';
   assert.equal(resolveCashfreeReturnOrigin({
@@ -356,7 +433,8 @@ test('payment failure recovery keeps the reservation retryable and service-role 
   assert.match(initiate, /evidence\.attemptState === 'SUCCESS'/);
   assert.match(verify, /evidence\.attemptState === 'PENDING'/);
   assert.match(verify, /record_cashfree_payment_pending/);
-  assert.match(verify, /retry_available:[\s\S]*isCashfreeOrderRetryable/);
+  assert.match(verify, /const continueAvailable =[\s\S]*isCashfreeOrderRetryable/);
+  assert.match(verify, /retry_available: continueAvailable/);
 });
 
 test('0006 & 0007 migrations enforce DB price calculation, atomic inventory reservation, state machine, delayed payment refunds, and no QR logic', () => {

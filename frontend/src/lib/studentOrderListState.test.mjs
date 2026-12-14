@@ -30,3 +30,12 @@ test('a failed refresh keeps previously loaded orders visible', () => {
     orders: [{ id: 'existing-order' }]
   }), 'orders');
 });
+
+test('a stale checkout reference never hides the student\'s other orders', () => {
+  assert.equal(getStudentOrderListState({
+    loading: false,
+    error: false,
+    orders: [{ id: 'current-order' }],
+    pendingOrderId: 'old-checkout'
+  }), 'orders');
+});
