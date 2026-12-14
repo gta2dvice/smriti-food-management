@@ -161,9 +161,19 @@ export default function ShopkeeperLayout() {
     }
   }, [audioUnlocked, remindersEnabled, shopId, soundEnabled, speakOrder, voiceEnabled]);
 
-  alertHandlersRef.current.onSpeechError = (_task, error) => {
-    if (audioUnlocked) {
-      playNewOrderChime(audioContextRef).catch(() => setAudioUnlocked(false));
+  function announceQr(text, success) {
+    const frequency = success ? 1046 : 440;
+    if (voiceEnabled) {
+      speechQueueRef.current?.replay(`qr:${frequency}:${text}`, text, i18n.language === 'hi' ? 'hi-IN' : 'en-IN');
+    } else if (soundEnabled && audioUnlocked) {
+      void playNewOrderChime(audioContextRef, frequency).catch(() => {});
+    }
+  }
+
+  alertHandlersRef.current.onSpeechError = (task, error) => {
+    const frequency = task.id.startsWith('qr:440:') ? 440 : task.id.startsWith('qr:1046:') ? 1046 : 880;
+    if (soundEnabled && audioUnlocked) {
+      playNewOrderChime(audioContextRef, frequency).catch(() => setAudioUnlocked(false));
     }
     setAlertMessage(error?.message?.toLowerCase().includes('hindi')
       ? 'shopkeeper:actions.hindiVoiceUnavailable'
@@ -367,6 +377,15 @@ export default function ShopkeeperLayout() {
     };
   }, []);
 
+  const connectionHealthy = isOnline && realtimeStatus === 'SUBSCRIBED';
+  useEffect(() => {
+    if (!isOnline || !shopId || connectionHealthy) return undefined;
+    const refresh = () => void loadOrders({ alertMissedEvents: true });
+    refresh();
+    const interval = window.setInterval(refresh, 15_000);
+    return () => window.clearInterval(interval);
+  }, [connectionHealthy, isOnline, loadOrders, shopId]);
+
   const shopName = getLocalizedText(activeAssignment?.shops, 'name_en', 'name_hi', i18n.language);
 
   const navItems = [
@@ -376,7 +395,6 @@ export default function ShopkeeperLayout() {
     { to: '/shopkeeper/summary', label: t('shopkeeper:nav.sales'), icon: 'sales' }
   ];
 
-  const connectionHealthy = isOnline && realtimeStatus === 'SUBSCRIBED';
   const connectionLabel = !isOnline
     ? t('shopkeeper:dashboard.connectionOffline')
     : connectionHealthy
@@ -388,8 +406,8 @@ export default function ShopkeeperLayout() {
   return (
     <div className="min-h-screen bg-slate-50 pb-[calc(5rem+env(safe-area-inset-bottom))] text-slate-900 lg:pb-0">
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white">
-        <div className="mx-auto flex h-[68px] max-w-screen-2xl items-center gap-2 px-2.5 sm:px-4">
-          <div className="flex min-w-0 flex-1 flex-col justify-center leading-tight">
+        <div className="mx-auto flex min-h-14 max-w-screen-2xl items-start justify-between gap-x-3 gap-y-2 px-2 py-2 max-[360px]:flex-wrap sm:h-[68px] sm:items-center sm:px-4 sm:py-0">
+          <div className="flex min-w-0 flex-1 flex-col justify-center leading-tight max-[360px]:basis-full">
             <Link to="/shopkeeper" className="w-fit text-[11px] font-bold uppercase tracking-wide text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">{t('common:appName')}</Link>
             {authorizedAssignments.length > 1 ? (
               <select aria-label={t('shopkeeper:nav.shop')} value={activeAssignment?.shop_id || ''} onChange={(event) => setSelectedShopId(event.target.value)} className="max-w-full truncate border-0 bg-transparent p-0 text-sm font-bold text-stone-950 focus:ring-0">
@@ -407,7 +425,7 @@ export default function ShopkeeperLayout() {
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{alertPlaybackActive ? <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/><path d="M20 5l1.5-1.5"/></> : <><path d="M18 9a6 6 0 0 0-10.5-4M6 9c0 7-3 7-3 9h11M10 21h4"/><path d="m3 3 18 18"/></>}</svg>
             </button>
             <LanguageSwitcher iconOnly className="!h-12 !w-12 !min-h-12 !min-w-12 border border-stone-300" />
-            <ThemeSwitcher largeTouchTarget />
+            <ThemeSwitcher toggleOnly largeTouchTarget />
             <Link to="/shopkeeper/account" aria-label={t('shopkeeper:profile.myProfile')} title={t('shopkeeper:profile.myProfile')} className="inline-flex h-12 w-12 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.5-3.4 3.2-5.5 7-5.5s6.5 2.1 7 5.5"/></svg>
             </Link>
@@ -461,6 +479,7 @@ export default function ShopkeeperLayout() {
               saveAlertPreferences: setAlertPreferences,
               speakOrder: (order) => speakOrder(order, true),
               stopOrderAlerts: cancelSpeech,
+              announceQr,
               playPickupSuccess,
               playPickupFailure
             }}
@@ -477,11 +496,13 @@ export default function ShopkeeperLayout() {
             end={item.end}
             className={({ isActive }) =>
               `flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-center text-xs font-bold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-700 ${
-                isActive ? 'bg-emerald-50 text-emerald-900' : 'text-stone-600 hover:bg-stone-50'
+                item.icon === 'scan'
+                  ? `rounded-2xl border-4 border-transparent bg-emerald-800 bg-clip-padding text-white hover:bg-emerald-900 ${isActive ? 'underline underline-offset-4' : ''}`
+                  : (isActive ? (item.icon === 'orders' ? 'text-emerald-900' : 'bg-emerald-50 text-emerald-900') : 'text-stone-600 hover:bg-stone-50')
               }`
             }
           >
-            <NavigationIcon name={item.icon} />
+            <NavigationIcon name={item.icon} large={item.icon === 'scan'} />
             {item.label}
           </NavLink>
         ))}
@@ -490,12 +511,12 @@ export default function ShopkeeperLayout() {
   );
 }
 
-function NavigationIcon({ name }) {
+function NavigationIcon({ name, large = false }) {
   const paths = {
     orders: <><path d="M5 6.5h14v13H5z"/><path d="M8 10h8M8 13.5h8M8 17h5"/><path d="M8 3.5h8"/></>,
     scan: <><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 8h2v2H8zM14 8h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2z"/></>,
     menu: <><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="7" cy="6" r="1"/><circle cx="17" cy="12" r="1"/><circle cx="9" cy="18" r="1"/></>,
     sales: <><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 2 5-6"/><path d="M15 7h4v4"/></>
   };
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5 shrink-0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className={large ? "h-6 w-6 shrink-0" : "h-5 w-5 shrink-0"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }

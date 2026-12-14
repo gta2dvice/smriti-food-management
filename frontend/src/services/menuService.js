@@ -10,6 +10,7 @@ function createPublicReadCache(ttlMs) {
 
   return async function readPublicResource(load, emptyData, normalize, { force = false } = {}) {
     if (!supabase) return { data: emptyData, error: new Error('Supabase is not configured.'), stale: false };
+    if (request && force) await request;
     if (request) return request;
     if (!force && snapshot && Date.now() - snapshot.loadedAt < ttlMs) {
       return { data: snapshot.data, error: null, stale: false };
@@ -252,7 +253,7 @@ export async function archiveFoodItem(item) {
 
 export const fetchStudentMenu = fetchPublicMenu;
 
-export async function fetchPublicMenu() {
+export async function fetchPublicMenu({ force = false } = {}) {
   if (!supabase) return { shops: [], categories: [], items: [], error: new Error('Supabase is not configured.') };
 
   const result = await readCachedPublicMenu(
@@ -267,7 +268,8 @@ export async function fetchPublicMenu() {
         categories: Array.isArray(data.categories) ? data.categories : [],
         items: Array.isArray(data.items) ? data.items : []
       };
-    }
+    },
+    { force }
   );
   if (result.error) console.error('[public-menu] RPC failed', { code: result.error.code || 'UNKNOWN' });
   return { ...result.data, error: result.error, stale: result.stale };

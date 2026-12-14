@@ -1,11 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import i18n, { getSavedLanguage, saveLanguageLocally } from '../i18n/index.js';
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
-import { STAFF_ROLES } from '../lib/roles.js';
+import { ROLES, STAFF_ROLES } from '../lib/roles.js';
 import { clearAuthReturnPath } from '../lib/authNavigation.js';
 import { readShopkeeperAlertPreferences, saveShopkeeperAlertPreferences } from '../lib/shopkeeperAlerts.js';
 
 const AuthContext = createContext(null);
+
+async function isCurrentSession(expectedSession) {
+  if (!supabase || !expectedSession?.access_token) return false;
+  const { data, error } = await supabase.auth.getSession();
+  return !error && data.session?.access_token === expectedSession.access_token;
+}
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
@@ -81,18 +87,15 @@ export function AuthProvider({ children }) {
     async (activeSession) => {
       if (!supabase || !activeSession?.user) {
         clearAuthState();
-        return { profile: null, staffAssignments: [], error: new Error('Account session unavailable.') };
+        return { profile: null, staffAssignments: [], error: { code: 'SESSION_UNAVAILABLE' } };
       }
 
       const uid = activeSession.user.id;
-      const sessionIsCurrent = async () => {
-        const { data, error } = await supabase.auth.getSession();
-        return !error && data.session?.access_token === activeSession.access_token;
-      };
+      const sessionIsCurrent = () => isCurrentSession(activeSession);
       const staleSessionResult = () => ({
         profile: null,
         staffAssignments: [],
-        error: new Error('Authentication session changed.'),
+        error: { code: 'SESSION_CHANGED' },
         stale: true
       });
 
@@ -112,14 +115,16 @@ export function AuthProvider({ children }) {
         }
       }
 
-      if (userErr || !userRow) {
+      if (userErr || userRow?.id !== uid || !Object.values(ROLES).includes(userRow.role)) {
         if (!(await sessionIsCurrent())) return staleSessionResult();
+        const code = userErr?.code === '42501' || userErr?.status === 403
+          ? 'PROFILE_ACCESS_FAILED' : 'PROFILE_LOAD_FAILED';
         clearAuthState();
-        setAuthNotice('PROFILE_LOAD_FAILED');
+        setAuthNotice(code);
         return {
           profile: null,
           staffAssignments: [],
-          error: userErr || new Error('Account profile unavailable.')
+          error: { code }
         };
       }
 
@@ -153,10 +158,16 @@ export function AuthProvider({ children }) {
 
       let staffRows = [];
       if (STAFF_ROLES.has(userRow.role)) {
-        const { data: assigned } = await supabase
+        const { data: assigned, error: assignmentError } = await supabase
           .from('shop_staff')
           .select('id, shop_id, counter_id, staff_role, is_authorized, shops(id, code, name_en, name_hi)')
           .eq('user_id', uid);
+        if (assignmentError) {
+          if (!(await sessionIsCurrent())) return staleSessionResult();
+          clearAuthState();
+          setAuthNotice('PROFILE_LOAD_FAILED');
+          return { profile: null, staffAssignments: [], error: { code: 'PROFILE_LOAD_FAILED' } };
+        }
         staffRows = assigned || [];
       }
 
@@ -185,6 +196,7 @@ export function AuthProvider({ children }) {
       if (!mounted) return;
       if (error || !data.session) {
         clearAuthState();
+        if (error) setAuthNotice('SESSION_UNAVAILABLE');
         setLoading(false);
         return;
       }
@@ -194,21 +206,30 @@ export function AuthProvider({ children }) {
 
     bootstrap();
 
-    const { data: subscription } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
+    let accountRefreshTimer;
+    const { data: subscription } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
+      window.clearTimeout(accountRefreshTimer);
       if (event === 'SIGNED_OUT' || !nextSession) {
         clearAuthState();
         setLoading(false);
         return;
       }
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'PASSWORD_RECOVERY') {
-        await loadAuthoritativeAccount(nextSession);
-        if (mounted) setLoading(false);
+        // Supabase holds its auth lock during this callback. Account loading
+        // calls getSession, so start it after the callback releases the lock.
+        accountRefreshTimer = window.setTimeout(async () => {
+          const current = await isCurrentSession(nextSession);
+          if (!mounted || !current) return;
+          await loadAuthoritativeAccount(nextSession);
+          if (mounted) setLoading(false);
+        }, 0);
       }
     });
 
     return () => {
       mounted = false;
+      window.clearTimeout(accountRefreshTimer);
       subscription?.subscription?.unsubscribe();
     };
   }, [clearAuthState, loadAuthoritativeAccount]);
@@ -228,7 +249,7 @@ export function AuthProvider({ children }) {
         data,
         profile: null,
         staffAssignments: [],
-        error: new Error('Authentication returned no session.')
+        error: { code: 'SESSION_UNAVAILABLE' }
       };
     }
     const account = await loadAuthoritativeAccount(data.session);
@@ -264,12 +285,6 @@ export function AuthProvider({ children }) {
       return { error: new Error('Authentication session unavailable.') };
     }
     return supabase.auth.reauthenticate();
-  }
-
-  async function isCurrentSession(expectedSession) {
-    if (!supabase || !expectedSession?.access_token) return false;
-    const { data, error } = await supabase.auth.getSession();
-    return !error && data.session?.access_token === expectedSession.access_token;
   }
 
   /**

@@ -1,3 +1,7 @@
+import PreparationChecklist from './PreparationChecklist.jsx';
+import RejectOrderDialog from './RejectOrderDialog.jsx';
+import PreparationCountdown from '../../components/common/PreparationCountdown.jsx';
+import { canCollectOrder } from '../../lib/preparation.js';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -12,8 +16,12 @@ import {
   getActivePaidOrders,
   getHumanWaitTime,
   getIndiaBusinessDate,
+  getManualReadinessAt,
+  isReadinessTooEarly,
+  MANUAL_READINESS_DELAY_MS,
   getKitchenPrepSummary,
   getQueueEnteredAt,
+  getDashboardOrderExpiry,
   isPreparationOverdue,
   mergeOrdersWithRecovery,
   reconcileRecoveryOrders,
@@ -47,8 +55,10 @@ export function ShopkeeperDashboardHome() {
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [scanningOrder, setScanningOrder] = useState(null);
+  const [rejectingOrder, setRejectingOrder] = useState(null);
   const [scannerBusy, setScannerBusy] = useState(false);
   const [clock, setClock] = useState(Date.now());
+  const [localReadyAt, setLocalReadyAt] = useState({});
   const [ratingSummary, setRatingSummary] = useState(null);
   const [ratingLoadError, setRatingLoadError] = useState(false);
   const [showTraining, setShowTraining] = useState(false);
@@ -66,11 +76,6 @@ export function ShopkeeperDashboardHome() {
   }, [profile?.id, searchParams]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
     if (profile?.role !== ROLES.SHOPKEEPER || !activeAssignment?.shop_id) return undefined;
     let active = true;
     fetchShopRatingSummary(activeAssignment.shop_id).then(({ data, error }) => {
@@ -84,6 +89,21 @@ export function ShopkeeperDashboardHome() {
   }, [activeAssignment?.shop_id, profile?.role]);
 
   const displayedOrders = useMemo(() => mergeOrdersWithRecovery(orders, recoveryOrders), [orders, recoveryOrders]);
+  useEffect(() => {
+    const nextUpdate = displayedOrders.reduce((next, order) => {
+      const expiry = getDashboardOrderExpiry(order);
+      const readiness = localReadyAt[order.id] ?? getManualReadinessAt(order);
+      return Math.min(next, expiry > clock ? expiry : Infinity, readiness > clock ? readiness : Infinity);
+    }, Infinity);
+    const refreshClock = () => setClock(Date.now());
+    const timer = window.setTimeout(refreshClock, Math.min(60_000, Math.max(0, nextUpdate - Date.now())));
+    document.addEventListener('visibilitychange', refreshClock);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshClock);
+    };
+  }, [clock, displayedOrders, localReadyAt]);
+
   const activeOrders = useMemo(() => getActivePaidOrders(displayedOrders), [displayedOrders]);
   const { older: olderOrders } = useMemo(
     () => splitOrdersByBusinessDate(activeOrders, getIndiaBusinessDate(clock)),
@@ -137,6 +157,11 @@ export function ShopkeeperDashboardHome() {
       const returnedOrder = Array.isArray(actionResult?.data) ? actionResult.data[0] : actionResult?.data;
       if (returnedOrder?.status) {
         const existingOrder = orders.find((order) => order.id === orderId);
+        if (existingOrder?.status === 'NEW' && returnedOrder.status === 'PREPARING') {
+          // Anchor the button to this device's acknowledgement of server acceptance.
+          const unlockAt = Date.now() + MANUAL_READINESS_DELAY_MS;
+          setLocalReadyAt((current) => ({ ...current, [orderId]: unlockAt }));
+        }
         setRecoveryOrders((current) => ({
           ...current,
           [orderId]: {
@@ -159,7 +184,9 @@ export function ShopkeeperDashboardHome() {
       }
 
       if (actionError) {
-        setErrorMessage(t('shopkeeper:dashboard.actionFailed'));
+        setErrorMessage(t(isReadinessTooEarly(actionError)
+          ? 'shopkeeper:actions.manualReadinessDelay'
+          : 'shopkeeper:dashboard.actionFailed'));
         setBusyIds((current) => {
           const next = new Set(current);
           next.delete(orderId);
@@ -186,13 +213,6 @@ export function ShopkeeperDashboardHome() {
     });
   }
 
-  async function handleReject(order) {
-    const reason = window.prompt(t('orders:shopkeeper.rejectPrompt'));
-    if (!reason || reason.trim().length < 2) return;
-    if (!window.confirm(t('orders:shopkeeper.rejectConfirm'))) return;
-    await runAction(order.id, () => rejectOrder(order.id, reason.trim()));
-  }
-
   const selectAuthorizedRole = profile?.role === ROLES.SHOPKEEPER || profile?.role === ROLES.KITCHEN_STAFF;
 
   return (
@@ -205,7 +225,6 @@ export function ShopkeeperDashboardHome() {
         <QueueFilter label={t('shopkeeper:dashboard.filterPreparing')} value={loadingOrders ? '…' : formatNumber(counts.PREPARING, lang)} active={filter === 'PREPARING'} onClick={() => selectFilter('PREPARING')} />
         <QueueFilter label={t('shopkeeper:dashboard.filterReady')} value={loadingOrders ? '…' : formatNumber(counts.READY, lang)} active={filter === 'READY'} onClick={() => selectFilter('READY')} />
       </div>
-
       {errorMessage && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-900">{errorMessage}</p>}
       {successMessage && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950">{successMessage}</p>}
 
@@ -223,7 +242,11 @@ export function ShopkeeperDashboardHome() {
       ) : (
         <div className="grid items-start gap-3 lg:grid-cols-2" aria-live="polite" aria-relevant="additions text">
           {visibleOrders.map((order) => {
-            const overdue = isPreparationOverdue(order, clock);
+            const overdue = order.preparation_due_at && order.status === 'PREPARING'
+              ? Date.parse(order.preparation_due_at) <= clock
+              : isPreparationOverdue(order, clock);
+            const unlockAt = localReadyAt[order.id] ?? getManualReadinessAt(order);
+            const canMarkReady = isOnline && profile?.role === ROLES.SHOPKEEPER && unlockAt <= clock;
             const statusLabel = t(`orders:status.${order.status}`);
             const elapsed = getHumanWaitTime(order, clock);
             const waitingText = elapsed.unit === 'justNow' || elapsed.unit === 'yesterday' || elapsed.unit === 'unknown'
@@ -259,6 +282,15 @@ export function ShopkeeperDashboardHome() {
                   ))}
                 </ul>
 
+                {['ACCEPTED', 'PREPARING'].includes(order.status) && (
+                  <details className="mt-2 rounded-lg border border-stone-200 px-2 py-1">
+                    <summary className="flex min-h-12 cursor-pointer items-center text-sm font-semibold text-stone-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
+                      {t('shopkeeper:checklist.title')}
+                    </summary>
+                    <PreparationChecklist key={`${profile?.id}:${order.id}`} order={order} staffId={profile?.id} />
+                  </details>
+                )}
+
                 {order.special_instructions && (
                   <p className="mt-3 break-words rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm font-medium leading-6 text-amber-950">
                     <span className="font-bold">{t('orders:shopkeeper.instructions')}:</span> {order.special_instructions}
@@ -270,6 +302,7 @@ export function ShopkeeperDashboardHome() {
                   <span className="tabular-nums">{formatCurrencyPaise(order.total_paise, lang)}</span>
                 </div>
 
+                <PreparationCountdown order={order} />
                 <div className="mt-3 flex flex-wrap gap-2">
                   {order.status === 'NEW' && (
                     <button type="button" disabled={!isOnline || busy || !selectAuthorizedRole} onClick={() => runAction(order.id, () => acceptOrder(order.id))} className="min-h-12 w-full rounded-lg bg-emerald-800 px-4 py-2.5 text-base font-bold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
@@ -282,7 +315,7 @@ export function ShopkeeperDashboardHome() {
                     </button>
                   )}
                   {order.status === 'PREPARING' && (
-                    <button type="button" disabled={!isOnline || busy || !selectAuthorizedRole} onClick={() => runAction(order.id, () => markOrderReady(order.id))} className="min-h-12 w-full rounded-lg bg-emerald-800 px-4 py-2.5 text-base font-bold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="button" disabled={!canMarkReady || busy} title={!canMarkReady ? t('shopkeeper:actions.manualReadinessDelay') : undefined} onClick={() => runAction(order.id, () => markOrderReady(order.id))} className="min-h-12 w-full rounded-lg bg-emerald-800 px-4 py-2.5 text-base font-bold text-white hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-600">
                       {busy ? t('common:saving') : t('shopkeeper:actions.markReady')}
                     </button>
                   )}
@@ -292,11 +325,16 @@ export function ShopkeeperDashboardHome() {
                     </button>
                   )}
                   {['NEW', 'ACCEPTED'].includes(order.status) && selectAuthorizedRole && (
-                    <button type="button" disabled={!isOnline || busy} onClick={() => handleReject(order)} className="ml-auto min-h-12 rounded-lg px-3 py-2 text-sm font-semibold text-red-800 underline-offset-2 hover:bg-red-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 disabled:opacity-50">
+                    <button type="button" disabled={!isOnline || busy} onClick={() => setRejectingOrder(order)} className="ml-auto min-h-12 rounded-lg px-3 py-2 text-sm font-semibold text-red-800 underline-offset-2 hover:bg-red-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 disabled:opacity-50">
                       {t('orders:shopkeeper.rejectBtn')}
                     </button>
                   )}
                 </div>
+                {canCollectOrder(order) && order.status !== 'READY_FOR_PICKUP' && (
+                  <button type="button" disabled={!isOnline} onClick={() => setScanningOrder(order)} className="mt-2 min-h-12 rounded-lg px-3 py-2 text-sm font-semibold text-stone-700 underline-offset-2 hover:bg-stone-100 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 disabled:opacity-50">
+                    {t('shopkeeper:actions.scanOrderQr')}
+                  </button>
+                )}
               </article>
             );
           })}
@@ -347,6 +385,12 @@ export function ShopkeeperDashboardHome() {
       </details>
 
       {showTraining && <StaffTrainingGuide t={t} onDismiss={dismissTraining} />}
+
+      {rejectingOrder && (
+        <RejectOrderDialog key={rejectingOrder.id} order={rejectingOrder} isOnline={isOnline}
+          onCancel={() => setRejectingOrder(null)}
+          onConfirm={(reason, itemIds) => runAction(rejectingOrder.id, () => rejectOrder(rejectingOrder.id, reason, itemIds))} />
+      )}
 
       {scanningOrder && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-stone-950/60 p-3 sm:items-center sm:p-6" onMouseDown={(event) => { if (!scannerBusy && event.target === event.currentTarget) setScanningOrder(null); }}>
@@ -418,7 +462,7 @@ function StaffTrainingGuide({ t, onDismiss }) {
   );
 }
 
-export function ShopkeeperOrdersTab({ statusKey }) {
+export function ShopkeeperOrdersTab() {
   const { t, i18n } = useTranslation(['shopkeeper', 'orders', 'common']);
   const { profile } = useAuth();
   const { orders = [], loadingOrders, reloadOrders } = useOutletContext();
@@ -426,29 +470,7 @@ export function ShopkeeperOrdersTab({ statusKey }) {
   const [errorMsg, setErrorMsg] = useState('');
 
   const isShopkeeper = profile?.role === ROLES.SHOPKEEPER;
-  const filteredOrders = useMemo(() => {
-    if (statusKey === 'new') return orders.filter((o) => o.status === 'NEW');
-    if (statusKey === 'preparing') {
-      return orders.filter((o) => o.status === 'ACCEPTED' || o.status === 'PREPARING');
-    }
-    if (statusKey === 'ready') return orders.filter((o) => o.status === 'READY_FOR_PICKUP');
-    if (statusKey === 'completed') return orders.filter((o) => o.status === 'COMPLETED');
-    return orders;
-  }, [orders, statusKey]);
-
-  const titles = {
-    new: t('shopkeeper:nav.newOrders'),
-    preparing: t('shopkeeper:nav.preparing'),
-    ready: t('shopkeeper:nav.ready'),
-    completed: t('shopkeeper:nav.completed')
-  };
-
-  const empties = {
-    new: t('shopkeeper:dashboard.emptyNew'),
-    preparing: t('shopkeeper:dashboard.emptyPreparing'),
-    ready: t('shopkeeper:dashboard.emptyReady'),
-    completed: t('shopkeeper:dashboard.emptyCompleted')
-  };
+  const filteredOrders = orders.filter((order) => order.status === 'COMPLETED');
 
   async function runAction(orderId, fn) {
     setErrorMsg('');
@@ -462,17 +484,10 @@ export function ShopkeeperOrdersTab({ statusKey }) {
     await reloadOrders?.();
   }
 
-  async function handleReject(order) {
-    const reason = window.prompt(t('orders:shopkeeper.rejectPrompt'));
-    if (!reason || reason.trim().length < 2) return;
-    if (!window.confirm(t('orders:shopkeeper.rejectConfirm'))) return;
-    await runAction(order.id, () => rejectOrder(order.id, reason.trim()));
-  }
-
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="text-xl font-bold text-slate-900">{titles[statusKey]}</h2>
+        <h2 className="text-xl font-bold text-slate-900">{t('shopkeeper:nav.completed')}</h2>
       </div>
 
       {errorMsg && (
@@ -487,7 +502,7 @@ export function ShopkeeperOrdersTab({ statusKey }) {
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          {empties[statusKey]}
+          {t('shopkeeper:dashboard.emptyCompleted')}
         </div>
       ) : (
         <div className="space-y-4">
@@ -544,61 +559,6 @@ export function ShopkeeperOrdersTab({ statusKey }) {
               </div>
 
               <div className="flex flex-wrap gap-3 pt-1">
-                {order.status === 'NEW' && isShopkeeper && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyId === order.id}
-                      onClick={() => runAction(order.id, () => acceptOrder(order.id))}
-                      className="min-h-14 flex-1 rounded-xl bg-emerald-700 px-5 py-3 text-base font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      {t('orders:shopkeeper.acceptBtn')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === order.id}
-                      onClick={() => handleReject(order)}
-                      className="min-h-14 rounded-xl bg-red-600 px-5 py-3 text-base font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                    >
-                      {t('orders:shopkeeper.rejectBtn')}
-                    </button>
-                  </>
-                )}
-
-                {order.status === 'ACCEPTED' && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busyId === order.id}
-                      onClick={() => runAction(order.id, () => markOrderPreparing(order.id))}
-                      className="min-h-14 flex-1 rounded-xl bg-amber-600 px-5 py-3 text-base font-bold text-white hover:bg-amber-700 disabled:opacity-50"
-                    >
-                      {t('orders:shopkeeper.markPreparingBtn')}
-                    </button>
-                    {isShopkeeper && (
-                      <button
-                        type="button"
-                        disabled={busyId === order.id}
-                        onClick={() => handleReject(order)}
-                        className="min-h-14 rounded-xl border border-red-300 px-5 py-3 text-sm font-bold text-red-700 hover:bg-red-50"
-                      >
-                        {t('orders:shopkeeper.rejectBtn')}
-                      </button>
-                    )}
-                  </>
-                )}
-
-                {order.status === 'PREPARING' && (
-                  <button
-                    type="button"
-                    disabled={busyId === order.id}
-                    onClick={() => runAction(order.id, () => markOrderReady(order.id))}
-                    className="min-h-14 w-full rounded-xl bg-blue-700 px-5 py-3 text-base font-bold text-white hover:bg-blue-800 disabled:opacity-50"
-                  >
-                    {t('orders:shopkeeper.markReadyBtn')}
-                  </button>
-                )}
-
                 {order.payment_status === 'REFUND_ELIGIBLE' && isShopkeeper && (
                   <button
                     type="button"

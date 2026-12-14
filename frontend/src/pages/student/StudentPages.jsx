@@ -1,9 +1,10 @@
+import OrderTracker from '../../components/student/OrderTracker.jsx';
+import StudentOrderTicket from '../../components/student/StudentOrderTicket.jsx';
 import StudentMenuShortcuts from '../../components/student/StudentMenuShortcuts.jsx';
 import PickupTicketEmail from '../../components/student/PickupTicketEmail.jsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../../lib/supabase.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCart } from '../../contexts/CartContext.jsx';
@@ -13,7 +14,6 @@ import { formatCurrencyPaise, formatDateTimeIST, formatNumber } from '../../i18n
 import { getLocalizedText, matchesLocalizedSearch } from '../../i18n/localizedContent.js';
 import LoadingState from '../../components/common/LoadingState.jsx';
 import { fetchPublicFoodPolls, fetchPublicMenu, fetchPublicShopWorkload, fetchPublicSurplusOffers, fetchStudentMenu, subscribeToMenuUpdates, voteFoodPoll } from '../../services/menuService.js';
-import { fetchOrderQrToken } from '../../services/qrService.js';
 import {
   cancelStudentOrder,
   fetchStudentOrders,
@@ -289,9 +289,9 @@ export function StudentMenuPage({ publicMode = false }) {
   const isPublic = publicMode || !profile;
   const needsSurplusOffers = SHOW_STUDENT_OFFERS || cartItems.some((item) => item.surplus_offer_id);
 
-  const loadMenu = useCallback(async () => {
+  const loadMenu = useCallback(async ({ force = false } = {}) => {
     try {
-      const res = isPublic ? await fetchPublicMenu() : await fetchStudentMenu();
+      const res = isPublic ? await fetchPublicMenu({ force }) : await fetchStudentMenu({ force });
       if (res.error && !res.stale) {
         setMenuError(true);
         setMenuStale(true);
@@ -319,7 +319,7 @@ export function StudentMenuPage({ publicMode = false }) {
       const timer = window.setInterval(loadMenu, 120000);
       return () => window.clearInterval(timer);
     }
-    return subscribeToMenuUpdates('student-menu-live', null, loadMenu);
+    return subscribeToMenuUpdates('student-menu-live', null, () => loadMenu({ force: true }));
   }, [isPublic, loadMenu]);
 
   const loadWorkload = useCallback(async () => {
@@ -1113,51 +1113,21 @@ export function StudentCartPage() {
   );
 }
 
-function StudentOrderProgress({ order, aheadCount, queueError, t, language }) {
+function StudentQueueEstimate({ order, aheadCount, error, t, language }) {
   const progress = getStudentOrderProgress(order);
-  if (!progress) return null;
-
-  const progressIndexes = { queue: 0, preparing: 1, ready: 2, collected: 3 };
-  const currentIndex = progressIndexes[progress];
-  const stages = ['confirmed', 'preparing', 'ready', 'collected'];
-  const rangeKey = Number.isFinite(aheadCount) ? getQueueWaitRange(aheadCount) : null;
-  let estimate = '';
-  if (['queue', 'preparing'].includes(progress) && rangeKey) {
-    estimate = t('orders:student.waitingEstimate', {
-      estimate: t(`orders:student.waitRanges.${rangeKey}`)
-    });
+  if (order.preparation_due_at || !['queue', 'preparing'].includes(progress)) return null;
+  if (!Number.isFinite(aheadCount)) {
+    return error ? <p className="order-tracker__muted">{t('orders:student.queueUnavailable')}</p> : null;
   }
-
+  const estimate = t(`orders:student.waitRanges.${getQueueWaitRange(aheadCount)}`);
   return (
-    <section className="space-y-3 border-y border-stone-100 py-3" aria-live="polite" aria-label={t('orders:student.orderProgress')}>
-      <ol className="grid grid-cols-4 gap-1">
-        {stages.map((stage, index) => {
-          const isComplete = index < currentIndex;
-          const isCurrent = index === currentIndex;
-          return (
-            <li key={stage} aria-current={isCurrent ? 'step' : undefined} className="min-w-0 text-center">
-              <span className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${isComplete || isCurrent ? 'bg-emerald-800 text-white' : 'bg-stone-100 text-stone-600'}`}>
-                {isComplete ? '✓' : index + 1}
-              </span>
-              <span className={`mt-1 block break-words text-[0.7rem] leading-4 ${isCurrent ? 'font-bold text-emerald-900' : 'text-stone-600'}`}>
-                {t(`orders:student.stages.${stage}`)}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-      <p className="text-sm font-semibold leading-5 text-stone-900">{t(`orders:student.progress.${progress}`)}</p>
-      {estimate && <p className="text-sm leading-5 text-stone-700">{estimate}</p>}
-      {!estimate && queueError && ['queue', 'preparing'].includes(progress) && (
-        <p className="text-sm leading-5 text-stone-600">{t('orders:student.queueUnavailable')}</p>
-      )}
+    <div className="order-tracker__muted">
+      <p>{t('orders:student.waitingEstimate', { estimate })}</p>
       {progress === 'queue' && aheadCount >= 5 && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
-          {t('orders:student.busyMessage', { count: formatNumber(aheadCount, language) })}
-        </p>
+        <p>{t('orders:student.busyMessage', { count: formatNumber(aheadCount, language) })}</p>
       )}
-      {estimate && <p className="text-xs leading-4 text-stone-600">{t('orders:student.estimateDisclaimer')}</p>}
-    </section>
+      <p>{t('orders:student.estimateDisclaimer')}</p>
+    </div>
   );
 }
 
@@ -1246,7 +1216,9 @@ export function StudentOrdersPage() {
   const [paymentConfirmedOrderId, setPaymentConfirmedOrderId] = useState('');
   const [notice, setNotice] = useState('');
   const [orderError, setOrderError] = useState('');
-  const [qrState, setQrState] = useState({});
+  const [collectedToken, setCollectedToken] = useState(null);
+  const [readyNoticeIds, setReadyNoticeIds] = useState([]);
+  const lastOrderSnapshot = useRef(null);
   const [queueEstimates, setQueueEstimates] = useState({});
   const [queueError, setQueueError] = useState(false);
   const [retryingPaymentId, setRetryingPaymentId] = useState('');
@@ -1281,6 +1253,28 @@ export function StudentOrdersPage() {
         return { ok: false, orders: null };
       }
       const nextOrders = data || [];
+      const previous = lastOrderSnapshot.current;
+      const collected = previous?.studentId === profile.id && nextOrders.find((order) =>
+        order.status === 'COMPLETED' && previous.activeIds.has(order.id)
+      );
+      if (collected) setCollectedToken(formatOrderToken(collected) || '');
+      if (previous?.studentId === profile.id) {
+        const newlyReady = nextOrders.filter((order) =>
+          order.status === 'READY_FOR_PICKUP' && order.payment_status === 'PAID' && previous.preReadyIds.has(order.id)
+        );
+        if (newlyReady.length) {
+          setReadyNoticeIds((ids) => [...new Set([...ids, ...newlyReady.map((order) => order.id)])]);
+        }
+      }
+      lastOrderSnapshot.current = {
+        studentId: profile.id,
+        preReadyIds: new Set(nextOrders.filter((order) =>
+          order.payment_status === 'PAID' && ['NEW', 'ACCEPTED', 'PREPARING'].includes(order.status)
+        ).map((order) => order.id)),
+        activeIds: new Set(nextOrders.filter((order) =>
+          ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status)
+        ).map((order) => order.id))
+      };
       setOrders(nextOrders);
       setLoading(false);
       const pendingOrderId = paymentOrderIdRef.current;
@@ -1561,25 +1555,6 @@ export function StudentOrdersPage() {
     }
   }
 
-  async function handleToggleQr(orderId) {
-    const curr = qrState[orderId];
-    if (curr?.open) {
-      setQrState((prev) => ({ ...prev, [orderId]: { open: false } }));
-      return;
-    }
-
-    const loadingTicket = { open: true, loading: true };
-    setQrState((prev) => ({ ...prev, [orderId]: loadingTicket }));
-    const res = await fetchOrderQrToken(orderId);
-    const ticket = res?.qr_payload
-      ? { open: true, payload: res.qr_payload, expiresAt: res.expires_at }
-      : { open: true, errorCode: res?.error || res?.code || 'QR_ISSUE_FAILED' };
-    setQrState((prev) => {
-      if (prev[orderId] !== loadingTicket) return prev;
-      return { ...prev, [orderId]: ticket };
-    });
-  }
-
   const isPaymentRecovery = paymentState === 'checking' || paymentState === 'retrieving';
   const confirmedOrderToken = formatOrderToken(orders.find((order) => order.id === paymentConfirmedOrderId));
   const orderListState = getStudentOrderListState({
@@ -1662,14 +1637,22 @@ export function StudentOrdersPage() {
         </div>
       )}
 
-      {orderError && !isPaymentRecovery && (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          {orderError} <button type="button" onClick={handleRetryOrders} className="ml-2 min-h-11 font-semibold underline">{t('orders:student.retryOrder')}</button>
-        </div>
-      )}
+      <div aria-live="polite">
+        {orders.filter((order) => order.status === 'READY_FOR_PICKUP' && readyNoticeIds.includes(order.id)).map((order) => (
+          <div key={order.id} className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900">
+            <span>{formatOrderToken(order)} {t('orders:tracker.status.ready')}</span>
+            <button type="button" className="min-h-11 min-w-11 rounded" aria-label={t('common:close')}
+              onClick={() => setReadyNoticeIds((ids) => ids.filter((id) => id !== order.id))}>×</button>
+          </div>
+        ))}
+      </div>
+      <div className="sr-only" aria-live="polite">
+        {collectedToken !== null && `${collectedToken} ${t('orders:tracker.status.collected')}`}
+      </div>
+      {orderError && !isPaymentRecovery && <OrderTracker error onRetry={handleRetryOrders} />}
 
       {orderListState === 'loading' ? (
-        <LoadingState label={t('common:loading')} />
+        <OrderTracker loading />
       ) : orderListState === 'empty' ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
           {t('student:orders.empty')}
@@ -1703,151 +1686,74 @@ export function StudentOrdersPage() {
                 {t(`orders:student.${activeOrderTab === 'active' ? 'noActiveOrders' : 'noOrderHistory'}`)}
               </div>
             ) : visibleOrders.map((order) => (
-              <article key={order.id} id={`pickup-order-${order.id}`} tabIndex={-1} className="scroll-mt-20 space-y-3 rounded-xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
-                <header className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">{t('orders:student.orderToken')}</p>
-                    <p className="mt-0.5 text-3xl font-extrabold leading-9 tracking-tight text-emerald-900">
-                      {formatOrderToken(order) || t('orders:student.tokenPending')}
+              <article key={order.id} id={`pickup-order-${order.id}`} tabIndex={-1} className="scroll-mt-20">
+                <StudentOrderTicket order={order}>
+                  {activeOrderTab === 'history' && (
+                    <p className="order-tracker__muted">{formatDateTimeIST(order.placed_at, i18n.language)}</p>
+                  )}
+                  <StudentQueueEstimate
+                    order={order}
+                    aheadCount={queueEstimates[order.id]}
+                    error={queueError}
+                    t={t}
+                    language={i18n.language}
+                  />
+
+                  {order.rejection_reason && (
+                    <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+                      {t('orders:student.rejectionReason')}: {order.rejection_reason}
                     </p>
-                    <p className="break-words text-sm font-semibold text-stone-900">{getLocalizedText(order.shops, 'name_en', 'name_hi', i18n.language)}</p>
-                    <p className="text-xs leading-5 text-stone-600">{formatDateTimeIST(order.placed_at, i18n.language)}</p>
-                  </div>
+                  )}
 
-                  <div className="flex max-w-full flex-wrap gap-2">
-                    <span className="rounded-full bg-stone-100 px-3 py-1.5 text-xs font-bold text-stone-800">{t(`orders:status.${order.status}`)}</span>
-                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${
-                      order.payment_status === 'PAID'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : order.payment_status === 'FAILED'
-                          ? 'bg-red-100 text-red-800'
-                          : 'bg-amber-100 text-amber-900'
-                    }`}>
-                      {t(`orders:paymentStatus.${order.payment_status}`)}
-                    </span>
-                  </div>
-                </header>
+                  {order.status === 'COMPLETED' && order.payment_status === 'PAID' && (
+                    <div className="space-y-2">
+                      <button type="button" disabled={Boolean(reorderingOrderId)} onClick={() => handleRepeatOrder(order)} className="min-h-11 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-bold text-emerald-900 hover:bg-emerald-50 disabled:opacity-60">
+                        {reorderingOrderId === order.id ? t('orders:student.repeatingOrder') : t('orders:student.repeatOrder')}
+                      </button>
+                      {reorderMessage && reorderMessageOrderId === order.id && <p role="status" className="text-sm leading-5 text-stone-700">{reorderMessage}</p>}
+                    </div>
+                  )}
 
-                <StudentOrderProgress
-                  order={order}
-                  aheadCount={queueEstimates[order.id]}
-                  queueError={queueError}
-                  t={t}
-                  language={i18n.language}
-                />
+                  {order.payment_status === 'PAID' && ['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) && (
+                    <PickupTicketEmail orderId={order.id} shopId={order.shop_id} />
+                  )}
 
-                <ul className="divide-y divide-stone-100 text-sm">
-                  {(order.order_items || []).map((item) => (
-                    <li key={item.id} className="flex items-start justify-between gap-3 py-2">
-                      <span className="min-w-0 break-words text-stone-800">
-                        {getLocalizedText(item, 'name_snapshot_en', 'name_snapshot_hi', i18n.language)} × {formatNumber(item.quantity, i18n.language)}
-                      </span>
-                      <span className="shrink-0 font-semibold text-stone-900">{formatCurrencyPaise(item.line_total_paise, i18n.language)}</span>
-                    </li>
-                  ))}
-                </ul>
+                  {order.status === 'COMPLETED' && order.payment_status === 'PAID' && !hasStudentRatedOrder(order) && (
+                    <OrderRatingCard order={order} t={t} onSubmit={handleSubmitRating} />
+                  )}
 
-                <div className="flex items-center justify-between gap-3 border-t border-stone-100 pt-3 text-sm font-bold text-stone-950">
-                  <span>{t(order.payment_status === 'PAID' ? 'orders:cart.totalPaid' : 'orders:cart.totalPayable')}</span>
-                  <span>{formatCurrencyPaise(order.total_paise, i18n.language)}</span>
-                </div>
-
-                {order.rejection_reason && (
-                  <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
-                    {t('orders:student.rejectionReason')}: {order.rejection_reason}
-                  </p>
-                )}
-
-                {order.status === 'COMPLETED' && order.payment_status === 'PAID' && (
-                  <div className="space-y-2">
-                    <button type="button" disabled={Boolean(reorderingOrderId)} onClick={() => handleRepeatOrder(order)} className="min-h-11 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-bold text-emerald-900 hover:bg-emerald-50 disabled:opacity-60">
-                      {reorderingOrderId === order.id ? t('orders:student.repeatingOrder') : t('orders:student.repeatOrder')}
-                    </button>
-                    {reorderMessage && reorderMessageOrderId === order.id && <p role="status" className="text-sm leading-5 text-stone-700">{reorderMessage}</p>}
-                  </div>
-                )}
-
-                {order.payment_status === 'PAID' && (
-                  <div>
-                    <button
-                      type="button"
-                      aria-expanded={Boolean(qrState[order.id]?.open)}
-                      onClick={() => handleToggleQr(order.id)}
-                      className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-900"
-                    >
-                      {qrState[order.id]?.open ? t('qr:student.hideQrBtn') : t('qr:student.showQrBtn')}
-                    </button>
-
-                    {['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.status) && (
-                      <PickupTicketEmail orderId={order.id} shopId={order.shop_id} />
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {order.status === 'PENDING_PAYMENT' && retryablePaymentIds.has(order.id) && (
+                      <button
+                        type="button"
+                        disabled={verifying || Boolean(retryingPaymentId)}
+                        onClick={() => handleRetryPayment(order.id)}
+                        className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        {retryingPaymentId === order.id ? t('orders:student.retryingPayment') : t('orders:student.retryPayment')}
+                      </button>
                     )}
-
-                    {qrState[order.id]?.open && (
-                      <section aria-label={t('qr:student.ticketTitle')} className="qr-code-surface mt-3 rounded-xl p-4 sm:p-6">
-                        <div className="mx-auto max-w-md text-center">
-                          <h3 className="text-xs font-semibold uppercase tracking-wide">{t('qr:student.ticketTitle')}</h3>
-                          <p className="mt-1 break-words text-3xl font-extrabold tracking-tight">{formatOrderToken(order) || t('orders:student.tokenPending')}</p>
-                          <p className="mt-1 break-words text-base font-bold">{getLocalizedText(order.shops, 'name_en', 'name_hi', i18n.language)}</p>
-                          <p className="mt-1 text-sm font-semibold">{t(`orders:status.${order.status}`)}</p>
-                        </div>
-                        {qrState[order.id]?.loading ? (
-                          <p role="status" className="mt-4 text-center text-sm">{t('qr:student.loadingQr')}</p>
-                        ) : qrState[order.id]?.errorCode ? (
-                          <p role="alert" className="qr-ticket-error mt-4 text-center text-sm font-medium">
-                            {t([`qr:student.errors.${qrState[order.id].errorCode}`, 'qr:student.loadError'])}
-                          </p>
-                        ) : (
-                          <>
-                            <div className="mx-auto mt-4 w-fit max-w-full">
-                              <QRCodeSVG value={qrState[order.id].payload} size={240} level="M" marginSize={4}
-                                fgColor="#000000" bgColor="#ffffff" className="h-auto max-w-full" title={t('qr:student.ticketTitle')} />
-                            </div>
-                            <p className="mx-auto mt-4 max-w-md text-center text-sm leading-5">{t('qr:student.instruction')}</p>
-                            <p className="mt-2 text-center text-xs">
-                              {t('qr:student.expiresAt')}: {formatDateTimeIST(qrState[order.id].expiresAt, i18n.language)}
-                            </p>
-                          </>
-                        )}
-                      </section>
+                    {order.status === 'PENDING_PAYMENT' && !retryablePaymentIds.has(order.id) && (
+                      <button
+                        type="button"
+                        disabled={verifying}
+                        onClick={() => verifyAndLoadPaymentOrder(order.id)}
+                        className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
+                      >
+                        {verifying ? t('orders:student.checkingAgain') : t('orders:student.verifyPaymentBtn')}
+                      </button>
+                    )}
+                    {(order.status === 'PENDING_PAYMENT' || order.status === 'NEW') && (
+                      <button
+                        type="button"
+                        onClick={() => handleCancel(order.id)}
+                        className="min-h-11 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50"
+                      >
+                        {t('orders:student.cancelOrderBtn')}
+                      </button>
                     )}
                   </div>
-                )}
-
-                {order.status === 'COMPLETED' && order.payment_status === 'PAID' && !hasStudentRatedOrder(order) && (
-                  <OrderRatingCard order={order} t={t} onSubmit={handleSubmitRating} />
-                )}
-
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {order.status === 'PENDING_PAYMENT' && retryablePaymentIds.has(order.id) && (
-                    <button
-                      type="button"
-                      disabled={verifying || Boolean(retryingPaymentId)}
-                      onClick={() => handleRetryPayment(order.id)}
-                      className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
-                    >
-                      {retryingPaymentId === order.id ? t('orders:student.retryingPayment') : t('orders:student.retryPayment')}
-                    </button>
-                  )}
-                  {order.status === 'PENDING_PAYMENT' && !retryablePaymentIds.has(order.id) && (
-                    <button
-                      type="button"
-                      disabled={verifying}
-                      onClick={() => verifyAndLoadPaymentOrder(order.id)}
-                      className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
-                    >
-                      {verifying ? t('orders:student.checkingAgain') : t('orders:student.verifyPaymentBtn')}
-                    </button>
-                  )}
-                  {(order.status === 'PENDING_PAYMENT' || order.status === 'NEW') && (
-                    <button
-                      type="button"
-                      onClick={() => handleCancel(order.id)}
-                      className="min-h-11 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50"
-                    >
-                      {t('orders:student.cancelOrderBtn')}
-                    </button>
-                  )}
-                </div>
+                </StudentOrderTicket>
               </article>
             ))}
           </div>

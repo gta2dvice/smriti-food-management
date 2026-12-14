@@ -1,3 +1,4 @@
+import { DASHBOARD_ORDER_WINDOW_MS, retryEarlyReadiness } from '../lib/shopkeeperOperations.js';
 import { supabase, supabaseConfigStatus } from '../lib/supabase.js';
 import { savePaymentCartSnapshot, savePendingPaymentOrderId } from '../lib/paymentReturn.js';
 
@@ -223,14 +224,16 @@ export async function fetchShopOrders(shopId) {
   if (!supabase || !shopId) return { data: [], error: null };
   const pageSize = 200;
   const selectOrderDetails = '*, order_items(*), order_events(*)';
+  const recentPage = (offset) => supabase
+    .from('orders')
+    .select(selectOrderDetails)
+    .eq('shop_id', shopId)
+    .in('payment_status', ['PAID', 'REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'])
+    .order('placed_at', { ascending: false })
+    .order('id', { ascending: false })
+    .range(offset, offset + pageSize - 1);
   const [recentResult, firstActivePage] = await Promise.all([
-    supabase
-      .from('orders')
-      .select(selectOrderDetails)
-      .eq('shop_id', shopId)
-      .in('payment_status', ['PAID', 'REFUND_ELIGIBLE', 'REFUND_PENDING', 'REFUNDED'])
-      .order('placed_at', { ascending: false })
-      .limit(pageSize),
+    recentPage(0),
     supabase
       .from('orders')
       .select(selectOrderDetails)
@@ -259,8 +262,18 @@ export async function fetchShopOrders(shopId) {
     if ((data || []).length < pageSize) break;
   }
 
+  const cutoff = Date.now() - DASHBOARD_ORDER_WINDOW_MS;
+  let page = recentResult.data || [];
+  const recentOrders = [...page];
+  while (page.length === pageSize && Date.parse(page.at(-1).placed_at) > cutoff) {
+    const result = await recentPage(recentOrders.length);
+    if (result.error) return { data: null, error: result.error };
+    page = result.data || [];
+    recentOrders.push(...page);
+  }
+
   const ordersById = new Map();
-  for (const order of [...(recentResult.data || []), ...activeOrders]) ordersById.set(order.id, order);
+  for (const order of [...activeOrders, ...recentOrders]) ordersById.set(order.id, order);
   const data = [...ordersById.values()].sort((a, b) => Date.parse(b.placed_at) - Date.parse(a.placed_at));
   return { data, error: null };
 }
@@ -270,8 +283,13 @@ export async function acceptOrder(orderId) {
   return supabase.rpc('accept_order', { p_order_id: orderId });
 }
 
-export async function rejectOrder(orderId, reason) {
+export async function rejectOrder(orderId, reason, unavailableItemIds = []) {
   if (!supabase) return { error: new Error('Supabase not configured') };
+  if (unavailableItemIds.length) {
+    return supabase.rpc('reject_order_with_unavailable_items', {
+      p_order_id: orderId, p_reason: reason, p_item_ids: unavailableItemIds
+    });
+  }
   return supabase.rpc('reject_order', { p_order_id: orderId, p_reason: reason });
 }
 
@@ -282,7 +300,7 @@ export async function markOrderPreparing(orderId) {
 
 export async function markOrderReady(orderId) {
   if (!supabase) return { error: new Error('Supabase not configured') };
-  return supabase.rpc('mark_order_ready', { p_order_id: orderId });
+  return retryEarlyReadiness(() => supabase.rpc('mark_order_ready', { p_order_id: orderId }));
 }
 
 export async function initiateOrderRefund(orderId) {

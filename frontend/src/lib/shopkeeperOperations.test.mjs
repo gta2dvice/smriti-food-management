@@ -4,7 +4,9 @@ import {
   acceptThenStartPreparing,
   createOrderActionGuard,
   getActivePaidOrders,
+  getDashboardOrderExpiry,
   getElapsedQueueMinutes,
+  getManualReadinessAt,
   getHumanWaitTime,
   getIndiaBusinessDate,
   getKitchenPrepSummary,
@@ -14,6 +16,7 @@ import {
   isPreparationOverdue,
   mergeOrdersWithRecovery,
   reconcileRecoveryOrders,
+  retryEarlyReadiness,
   sortOperationalOrders,
   splitOrdersByBusinessDate
 } from './shopkeeperOperations.js';
@@ -187,4 +190,46 @@ test('the same order action cannot run twice concurrently', async () => {
   assert.equal(executions, 1);
   releaseFirst();
   await first;
+});
+
+test('dashboard expiry is 24 elapsed hours from placement for every order status', () => {
+  const placed_at = '2026-12-12T23:59:59.999+05:30';
+  const expected = Date.parse('2026-12-13T23:59:59.999+05:30');
+  for (const status of ['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED', 'CANCELLED']) {
+    const order = { placed_at, status, updated_at: '2026-12-13T10:00:00Z' };
+    const expiry = getDashboardOrderExpiry(order);
+    assert.equal(expiry, expected);
+    assert.equal(expiry > expected - 1, true);
+    assert.equal(expiry > expected, false);
+  }
+});
+
+test('manual readiness unlocks exactly ten seconds after acceptance for paid accepted and preparing orders', () => {
+  const orderEvents = [
+    { to_status: 'NEW', created_at: '2026-12-07T09:40:00Z' },
+    { to_status: 'ACCEPTED', created_at: '2026-12-07T10:00:00Z' }
+  ];
+  for (const status of ['ACCEPTED', 'PREPARING']) {
+    const unlock = getManualReadinessAt({ payment_status: 'PAID', status, order_events: orderEvents });
+    assert.equal(unlock, baseTime + 10_000);
+  }
+  assert.ok(Number.isNaN(getManualReadinessAt({ status: 'PREPARING', payment_status: 'PAID' })));
+  assert.ok(Number.isNaN(getManualReadinessAt({ status: 'PREPARING', payment_status: 'REFUNDED', order_events: orderEvents })));
+  assert.ok(Number.isNaN(getManualReadinessAt({ status: 'COMPLETED', payment_status: 'PAID', order_events: orderEvents })));
+});
+
+test('manual readiness retries only a server timing rejection', async () => {
+  const early = { error: { code: 'P0001', message: 'READINESS_TOO_EARLY: wait at least 10 seconds' } };
+  const success = { data: { status: 'READY_FOR_PICKUP' } };
+  const waits = [];
+  const responses = [early, success];
+  assert.equal(await retryEarlyReadiness(async () => responses.shift(), async (ms) => waits.push(ms)), success);
+  assert.deepEqual(waits, [350]);
+
+  const forbidden = { error: { code: 'P0001', message: 'Forbidden: not authorised' } };
+  assert.equal(await retryEarlyReadiness(async () => forbidden, async () => assert.fail('Do not retry authorization errors')), forbidden);
+
+  let attempts = 0;
+  assert.equal(await retryEarlyReadiness(async () => { attempts++; return early; }, async () => {}), early);
+  assert.equal(attempts, 3);
 });

@@ -140,5 +140,31 @@
     "refundPending": "Refunds Pending",
     "netCollected": "Net Collected Revenue",
     "reconcileBtn": "Sync Pending Payments"
+  },
+  "preparation": {
+    "remaining": "Preparation time remaining · {{time}}",
+    "estimate": "Estimated readiness · {{date}}"
+  },
+  "tracker": {
+    "token": "Token #{{token}}",
+    "qrLabel": "Pickup QR for token {{token}}",
+    "timeRemaining": "Preparation time remaining {{time}}",
+    "soon": "Soon",
+    "almostThere": "Almost there",
+    "estimate": "Estimate only, it may take a little longer",
+    "total": "Total",
+    "loadError": "Couldn't load your order. Try again.",
+    "status": {
+      "confirmed": "Order confirmed",
+      "preparing": "Your food is being prepared",
+      "ready": "Ready for pickup",
+      "collected": "Collected, enjoy your meal"
+    },
+    "stage": {
+      "confirmed": "Confirmed",
+      "preparing": "Preparing",
+      "ready": "Ready",
+      "collected": "Collected"
+    }
   }
 }
