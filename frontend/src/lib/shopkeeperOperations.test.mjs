@@ -4,7 +4,9 @@ import {
   acceptThenStartPreparing,
   createOrderActionGuard,
   getActivePaidOrders,
+  getDashboardOrderExpiry,
   getElapsedQueueMinutes,
+  getManualReadinessAt,
   getHumanWaitTime,
   getIndiaBusinessDate,
   getKitchenPrepSummary,
@@ -14,7 +16,7 @@ import {
   isPreparationOverdue,
   mergeOrdersWithRecovery,
   reconcileRecoveryOrders,
-  retainFocusedOrderPosition,
+  retryEarlyReadiness,
   sortOperationalOrders,
   splitOrdersByBusinessDate
 } from './shopkeeperOperations.js';
@@ -29,19 +31,19 @@ const order = (overrides = {}) => ({
   ...overrides
 });
 
-test('active queue includes only paid, active orders and sorts by payment-verified event', () => {
-  const old = order({ id: 'old', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] });
-  const recent = order({ id: 'recent', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] });
+test('active queue includes only paid, active orders and sorts by daily pickup token', () => {
+  const old = order({ id: 'old', customer_token_number: 1, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] });
+  const recent = order({ id: 'recent', customer_token_number: 3, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] });
   const result = getActivePaidOrders([
     recent,
-    order(),
+    order({ customer_token_number: 2 }),
     order({ id: 'unpaid', payment_status: 'UNPAID' }),
     order({ id: 'refunded', payment_status: 'REFUNDED' }),
     order({ id: 'completed', status: 'COMPLETED' }),
     old
   ]);
   assert.deepEqual(result.map((item) => item.id), ['old', 'a', 'recent']);
-  assert.equal(getQueueEnteredAt(old), '2026-12-07T09:50:00Z');
+  assert.equal(getQueueEnteredAt(old), '2026-12-07T09:59:00Z');
 });
 
 test('queue filters cover new, preparing, and ready stages without including other states', () => {
@@ -67,24 +69,41 @@ test('today and older work split by Asia/Kolkata business date without changing 
   assert.deepEqual(separated.older.map((item) => item.id), ['previous']);
 });
 
-test('new orders are prominent while preparation work keeps FIFO order', () => {
+test('status changes and later realtime arrivals do not change token queue position', () => {
   const orders = [
-    order({ id: 'new-old', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] }),
-    order({ id: 'prep-late', status: 'PREPARING', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:58:00Z' }] }),
-    order({ id: 'new-latest', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] }),
-    order({ id: 'prep-first', status: 'ACCEPTED', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:55:00Z' }] })
+    order({ id: 'new-old', customer_token_number: 3, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:50:00Z' }] }),
+    order({ id: 'prep-late', customer_token_number: 2, status: 'PREPARING', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:58:00Z' }] }),
+    order({ id: 'new-latest', customer_token_number: 4, order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:59:00Z' }] }),
+    order({ id: 'prep-first', customer_token_number: 1, status: 'ACCEPTED', order_events: [{ to_status: 'NEW', created_at: '2026-12-07T09:55:00Z' }] })
   ];
-  assert.deepEqual(sortOperationalOrders(orders).map((item) => item.id), ['new-latest', 'new-old', 'prep-first', 'prep-late']);
+  assert.deepEqual(sortOperationalOrders(orders).map((item) => item.id), ['prep-first', 'prep-late', 'new-old', 'new-latest']);
 });
 
-test('focused order keeps its dashboard position during realtime inserts', () => {
-  const older = { id: 'older' };
-  const focused = { id: 'focused' };
-  const later = { id: 'later' };
-  const newOrder = { id: 'new' };
-  const result = retainFocusedOrderPosition([newOrder, older, focused, later], ['older', 'focused', 'later'], 'focused');
-  assert.deepEqual(result.map((item) => item.id), ['older', 'focused', 'later', 'new']);
-  assert.deepEqual(retainFocusedOrderPosition([newOrder, older], ['older'], 'focused').map((item) => item.id), ['new', 'older']);
+test('collecting the first three of six orders leaves tokens four through six at the front', () => {
+  const orders = [6, 2, 5, 1, 4, 3].map((token) => order({
+    id: `order-${token}`,
+    customer_token_number: token,
+    token_business_date: '2026-12-07',
+    shop_id: 'shop-a',
+    status: token === 1 ? 'PREPARING' : token === 2 ? 'ACCEPTED' : token === 3 ? 'READY_FOR_PICKUP' : 'NEW'
+  }));
+  assert.deepEqual(getActivePaidOrders(orders).map((item) => item.customer_token_number), [1, 2, 3, 4, 5, 6]);
+  const collected = orders.map((item) => item.customer_token_number <= 3 ? { ...item, status: 'COMPLETED' } : item);
+  assert.deepEqual(getActivePaidOrders(collected).map((item) => item.customer_token_number), [4, 5, 6]);
+  const cancelled = collected.map((item) => item.customer_token_number === 4 ? { ...item, status: 'CANCELLED' } : item);
+  assert.deepEqual(getActivePaidOrders(cancelled).map((item) => item.customer_token_number), [5, 6]);
+  const refunded = cancelled.map((item) => item.customer_token_number === 5 ? { ...item, payment_status: 'REFUNDED' } : item);
+  assert.deepEqual(getActivePaidOrders(refunded).map((item) => item.customer_token_number), [6]);
+});
+
+test('previous-day unfinished orders precede reset tokens and shop sequences remain distinct', () => {
+  const orders = [
+    order({ id: 'today-b', shop_id: 'shop-b', token_business_date: '2026-12-07', customer_token_number: 1 }),
+    order({ id: 'today-a', shop_id: 'shop-a', token_business_date: '2026-12-07', customer_token_number: 1 }),
+    order({ id: 'older', shop_id: 'shop-a', token_business_date: '2026-12-06', customer_token_number: 8 }),
+    order({ id: 'today-a-two', shop_id: 'shop-a', token_business_date: '2026-12-07', customer_token_number: 2 })
+  ];
+  assert.deepEqual(getActivePaidOrders(orders).map((item) => item.id), ['older', 'today-a', 'today-a-two', 'today-b']);
 });
 
 test('wait labels use readable time units and prep summary excludes paid orders not needing preparation', () => {
@@ -171,4 +190,46 @@ test('the same order action cannot run twice concurrently', async () => {
   assert.equal(executions, 1);
   releaseFirst();
   await first;
+});
+
+test('dashboard expiry is 24 elapsed hours from placement for every order status', () => {
+  const placed_at = '2026-12-12T23:59:59.999+05:30';
+  const expected = Date.parse('2026-12-13T23:59:59.999+05:30');
+  for (const status of ['NEW', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COMPLETED', 'CANCELLED']) {
+    const order = { placed_at, status, updated_at: '2026-12-13T10:00:00Z' };
+    const expiry = getDashboardOrderExpiry(order);
+    assert.equal(expiry, expected);
+    assert.equal(expiry > expected - 1, true);
+    assert.equal(expiry > expected, false);
+  }
+});
+
+test('manual readiness unlocks exactly ten seconds after acceptance for paid accepted and preparing orders', () => {
+  const orderEvents = [
+    { to_status: 'NEW', created_at: '2026-12-07T09:40:00Z' },
+    { to_status: 'ACCEPTED', created_at: '2026-12-07T10:00:00Z' }
+  ];
+  for (const status of ['ACCEPTED', 'PREPARING']) {
+    const unlock = getManualReadinessAt({ payment_status: 'PAID', status, order_events: orderEvents });
+    assert.equal(unlock, baseTime + 10_000);
+  }
+  assert.ok(Number.isNaN(getManualReadinessAt({ status: 'PREPARING', payment_status: 'PAID' })));
+  assert.ok(Number.isNaN(getManualReadinessAt({ status: 'PREPARING', payment_status: 'REFUNDED', order_events: orderEvents })));
+  assert.ok(Number.isNaN(getManualReadinessAt({ status: 'COMPLETED', payment_status: 'PAID', order_events: orderEvents })));
+});
+
+test('manual readiness retries only a server timing rejection', async () => {
+  const early = { error: { code: 'P0001', message: 'READINESS_TOO_EARLY: wait at least 10 seconds' } };
+  const success = { data: { status: 'READY_FOR_PICKUP' } };
+  const waits = [];
+  const responses = [early, success];
+  assert.equal(await retryEarlyReadiness(async () => responses.shift(), async (ms) => waits.push(ms)), success);
+  assert.deepEqual(waits, [350]);
+
+  const forbidden = { error: { code: 'P0001', message: 'Forbidden: not authorised' } };
+  assert.equal(await retryEarlyReadiness(async () => forbidden, async () => assert.fail('Do not retry authorization errors')), forbidden);
+
+  let attempts = 0;
+  assert.equal(await retryEarlyReadiness(async () => { attempts++; return early; }, async () => {}), early);
+  assert.equal(attempts, 3);
 });

@@ -242,7 +242,7 @@ test(
       });
       assert.equal(payResDup.data.duplicate, true);
 
-      // 3. Cross-shop denial + valid state transitions (NEW -> ACCEPTED -> PREPARING -> READY_FOR_PICKUP)
+      // 3. Cross-shop denial, atomic acceptance, and scheduled readiness.
       const crossAccept = await sk2.client.rpc('accept_order', { p_order_id: order.id });
       assert.ok(crossAccept.error);
 
@@ -250,13 +250,53 @@ test(
       assert.ok(invalidReady.error);
 
       const acc = await sk1.client.rpc('accept_order', { p_order_id: order.id });
-      assert.equal(acc.data.status, 'ACCEPTED');
+      assert.ifError(acc.error);
+      assert.equal(acc.data.status, 'PREPARING');
+      assert.ok(Date.parse(acc.data.preparation_due_at) > Date.now());
 
-      const prep = await sk1.client.rpc('mark_order_preparing', { p_order_id: order.id });
-      assert.equal(prep.data.status, 'PREPARING');
+      const repeated = await sk1.client.rpc('accept_order', { p_order_id: order.id });
+      assert.ifError(repeated.error);
+      assert.equal(repeated.data.preparation_due_at, acc.data.preparation_due_at);
+      assert.ok((await sk1.client.rpc('mark_order_ready', { p_order_id: order.id })).error);
 
-      const ready = await sk1.client.rpc('mark_order_ready', { p_order_id: order.id });
-      assert.equal(ready.data.status, 'READY_FOR_PICKUP');
+      const acceptEvents = await admin.from('order_events').select('to_status, created_at')
+        .eq('order_id', order.id).in('to_status', ['ACCEPTED', 'PREPARING']);
+      assert.ifError(acceptEvents.error);
+      assert.deepEqual(acceptEvents.data.map((event) => event.to_status).sort(), ['ACCEPTED', 'PREPARING']);
+      const acceptedAt = acceptEvents.data.find((event) => event.to_status === 'ACCEPTED').created_at;
+      assert.equal(Date.parse(acc.data.preparation_due_at) - Date.parse(acceptedAt), 10 * 60_000);
+
+      // Advance the isolated fixture's deadline and let the actual cron job process it.
+      const advanceDeadline = await admin.from('orders')
+        .update({ preparation_due_at: new Date(Date.now() - 60_000).toISOString() }).eq('id', order.id);
+      assert.ifError(advanceDeadline.error);
+      let readyStatus;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const ready = await sk1.client.from('orders').select('status').eq('id', order.id).single();
+        assert.ifError(ready.error);
+        readyStatus = ready.data.status;
+        if (readyStatus === 'READY_FOR_PICKUP') break;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      assert.equal(readyStatus, 'READY_FOR_PICKUP');
+
+      // A retry after the scheduler won must not write a second readiness notification.
+      const retries = await Promise.all([
+        sk1.client.rpc('mark_order_ready', { p_order_id: order.id }),
+        sk1.client.rpc('mark_order_ready', { p_order_id: order.id })
+      ]);
+      for (const retry of retries) {
+        assert.ifError(retry.error);
+        assert.equal(retry.data.status, 'READY_FOR_PICKUP');
+      }
+      const readyEvents = await admin.from('order_events').select('id')
+        .eq('order_id', order.id).eq('to_status', 'READY_FOR_PICKUP');
+      const readyNotifications = await admin.from('notifications').select('id')
+        .eq('order_id', order.id).eq('type', 'ORDER_READY');
+      assert.ifError(readyEvents.error);
+      assert.ifError(readyNotifications.error);
+      assert.equal(readyEvents.data.length, 1);
+      assert.equal(readyNotifications.data.length, 1);
 
       // 4. Daily summary verifies gross = 8000 paise
       const summaryRes = await sk1.client.rpc('get_daily_summary', { p_shop_id: s1.id });
@@ -264,6 +304,46 @@ test(
       assert.equal(summaryRes.data.net_collected_paise, 8000);
       assert.equal(summaryRes.data.total_orders, 1);
       assert.equal(summaryRes.data.pending_payment_orders, 0);
+
+      // An invalid item selection must roll back rejection; a valid one changes only its menu item.
+      const rejectOrderId = sameStudentCheckouts.find((result) => !result.error).data.order.id;
+      const rejectProviderId = `cf_${rejectOrderId.replace(/-/g, '')}`;
+      const rejectPayment = await admin.from('payments').insert({
+        order_id: rejectOrderId, provider: 'CASHFREE', provider_order_id: rejectProviderId,
+        amount_paise: 1000, currency: 'INR', status: 'INITIATED', idempotency_key: `init_${rejectOrderId}`
+      });
+      assert.ifError(rejectPayment.error);
+      const settle = await admin.rpc('process_payment_event', {
+        p_provider_order_id: rejectProviderId, p_provider_payment_id: '90002',
+        p_event_key: `${rejectProviderId}:PAYMENT_SUCCESS_WEBHOOK:90002`,
+        p_event_type: 'PAYMENT_SUCCESS_WEBHOOK', p_payment_outcome: 'SUCCESS',
+        p_amount_paise: 1000, p_currency: 'INR', p_raw_payload: {}
+      });
+      assert.ifError(settle.error);
+      const reject = (client, ids) => client.rpc('reject_order_with_unavailable_items', {
+        p_order_id: rejectOrderId, p_reason: 'Food unavailable: Concurrent checkout test item', p_item_ids: ids
+      });
+      assert.ok((await reject(sk2.client, [noStockTrackingItemId])).error);
+      assert.ok((await reject(sk1.client, [noStockTrackingItemId, itemId])).error);
+
+      const stillNew = await admin.from('orders').select('status').eq('id', rejectOrderId).single();
+      assert.ifError(stillNew.error);
+      assert.equal(stillNew.data.status, 'NEW');
+      const readMenuItems = () => admin.from('food_items').select('id, is_available')
+        .in('id', [noStockTrackingItemId, itemId]).order('id');
+      const before = await readMenuItems();
+      assert.ifError(before.error);
+      assert.equal(before.data.find((item) => item.id === noStockTrackingItemId).is_available, true);
+
+      const rejected = await reject(sk1.client, [noStockTrackingItemId]);
+      assert.ifError(rejected.error);
+      assert.equal(rejected.data.status, 'REJECTED');
+      assert.equal(rejected.data.payment_status, 'REFUND_ELIGIBLE');
+      const after = await readMenuItems();
+      assert.ifError(after.error);
+      assert.deepEqual(after.data, before.data.map((item) =>
+        item.id === noStockTrackingItemId ? { ...item, is_available: false } : item
+      ));
     } finally {
       for (const sid of shopIds) {
         await admin.from('refunds').delete().in('order_id', (await admin.from('orders').select('id').eq('shop_id', sid)).data?.map((o) => o.id) || []);

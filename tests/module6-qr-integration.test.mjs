@@ -104,7 +104,7 @@ test(
       assert.equal(unpaid.error?.context?.status, 409);
       assert.equal((await unpaid.error.context.json()).error, 'QR_INELIGIBLE');
 
-      // Mark PAID -> NEW -> ACCEPTED -> PREPARING -> READY_FOR_PICKUP
+      // Settle payment and verify the QR throughout acceptance and early pickup.
       const cfOrdId = `cf_${orderId.replace(/-/g, '')}`;
       await admin.from('payments').insert({
         order_id: orderId,
@@ -189,13 +189,8 @@ test(
       }
       const accepted = await sk1.client.rpc('accept_order', { p_order_id: orderId });
       assert.ifError(accepted.error);
-      await expectInspection('ACCEPTED');
-      const preparing = await sk1.client.rpc('mark_order_preparing', { p_order_id: orderId });
-      assert.ifError(preparing.error);
-      await expectInspection('PREPARING');
-      const ready = await sk1.client.rpc('mark_order_ready', { p_order_id: orderId });
-      assert.ifError(ready.error);
-      await expectInspection('READY_FOR_PICKUP');
+      const preparing = await expectInspection('PREPARING');
+      assert.equal(preparing.order.preparation_due_at, accepted.data.preparation_due_at);
 
       const reopenedTicket = await getTicket();
       assert.ifError(reopenedTicket.error);
@@ -224,17 +219,15 @@ test(
       assert.equal((await responseBody(await confirm(sk2.client, s2.id))).code, 'QR_WRONG_SHOP');
       assert.equal((await responseBody(await confirm(sk1.client, s1.id, s2.id))).code, 'QR_ORDER_MISMATCH');
 
-      // Valid preview returns VERIFIED
-      const verified = await admin.rpc('verify_pickup_qr', {
-        p_token_hash: qrRow.token_hash,
-        p_shop_id: s1.id
-      });
-      assert.equal(verified.data.outcome, 'VERIFIED');
-
-      // Concurrent double-scan: strictly 1 COMPLETED, 1 ALREADY_COLLECTED
-      const responses = await Promise.all([confirm(), confirm()]);
+      // Universal and order-specific confirmation race for the same handover.
+      const responses = await Promise.all([confirm(sk1.client, s1.id, null), confirm()]);
       const outcomes = (await Promise.all(responses.map(responseBody))).map((body) => body.outcome).sort();
       assert.deepEqual(outcomes, ['ALREADY_COLLECTED', 'COMPLETED']);
+      const collected = await st1.client.from('orders').select('status').eq('id', orderId).single();
+      assert.ifError(collected.error);
+      assert.equal(collected.data.status, 'COMPLETED');
+      const closedTicket = await getTicket();
+      assert.equal((await responseBody(closedTicket)).error, 'QR_USED');
 
       // Subsequent verify reports ALREADY_COLLECTED
       const rescan = await admin.rpc('verify_pickup_qr', {

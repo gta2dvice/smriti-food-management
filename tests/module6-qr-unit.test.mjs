@@ -149,6 +149,6 @@ test('inspection is read-only, scoped to verified paid orders, and separate from
   const edge = fs.readFileSync(path.join(ROOT, 'supabase/functions/qr-verify/index.ts'), 'utf8');
   assert.match(edge, /if \(!authorized\)[\s\S]*?if \(!sigCheck\.ok\)[\s\S]*?rpc\('inspect_order_qr'/);
   assert.match(edge, /rpc\('verify_pickup_qr'/);
-  const ticket = fs.readFileSync(path.join(ROOT, 'frontend/src/pages/student/StudentPages.jsx'), 'utf8');
+  const ticket = fs.readFileSync(path.join(ROOT, 'frontend/src/components/student/OrderTracker.jsx'), 'utf8');
   assert.match(ticket, /<QRCodeSVG[\s\S]*?marginSize=\{4\}[\s\S]*?fgColor="#000000" bgColor="#ffffff"/);
 });

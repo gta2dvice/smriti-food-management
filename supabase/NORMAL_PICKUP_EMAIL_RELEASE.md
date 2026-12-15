@@ -98,3 +98,5 @@ The local Cashfree function files in this workspace contain queue-drain calls, b
 - Keep the master switch off until the controlled test is authorized. If a verification fails, leave the canteen flag off as well.
 - If the worker must be stopped after setup, disable the master switch first, then unschedule only `smriti-pickup-ticket-email-dispatch-v1`. Keep the additive schema and queue rows for diagnosis.
 - Do not roll back by deleting queue records or changing the migration ledger. These additive migrations do not alter payments, inventory, pickup QR validation, or order state.
+
+Migration history note (14 Dec 2026): the hosted project was previously reported to have recorded the email column grant as version `202612130001`. The current GitHub history also contains `202612130001_manual_order_readiness.sql`. To avoid duplicate source migration versions, the unchanged, idempotent grant is stored as `202612130004_pickup_email_order_items_read.sql`. This rename does not change the remote ledger. Do not run `db push` until the remote ledger and deployed definitions are reconciled.

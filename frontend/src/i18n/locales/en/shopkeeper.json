@@ -1,4 +1,22 @@
 {
+  "checklist": {
+    "title": "Preparation checklist",
+    "progress": "{{prepared}}/{{total}} prepared"
+  },
+  "rejection": {
+    "chooseReason": "Why are you rejecting this order?",
+    "chooseItems": "Select the unavailable items",
+    "availabilityNotice": "Selected items will be marked unavailable on the menu.",
+    "unavailableSummary": "Food unavailable: {{items}}",
+    "confirm": "Confirm rejection",
+    "failed": "Could not confirm the rejection. Refresh the orders or try again.",
+    "reasons": {
+      "unavailable": "Food unavailable",
+      "busy": "Kitchen too busy",
+      "closing": "Shop closing",
+      "other": "Other reason"
+    }
+  },
   "surplusSales": {
     "title": "SaveFood performance · All time",
     "units_one": "{{count}} surplus unit sold",
@@ -22,6 +40,9 @@
     "primary": "Shopkeeper navigation"
   },
   "actions": {
+    "readyToCollect": "Ready to Collect",
+    "manualReadinessDelay": "You can mark an order ready 10 seconds after accepting it.",
+    "automaticReadiness": "The preparation timer marks this order ready automatically.",
     "acceptOrder": "Accept Order",
     "rejectOrder": "Reject Order",
     "markReady": "Mark as Ready",
@@ -29,6 +50,7 @@
     "acceptAndPrepare": "Accept & Start Preparing",
     "startPreparing": "Start Preparing",
     "scanOrderQr": "Scan Pickup QR",
+    "scanCollect": "Scan & Collect",
     "openScanner": "Open QR Scanner",
     "manageAvailability": "Manage Food Availability",
     "muteAlerts": "Mute Alerts",
@@ -43,9 +65,24 @@
     "preferenceSaveError": "Alert preferences could not be saved on this device. Check browser storage and try again."
   },
   "dashboard": {
+    "queueFilters": "Filter active orders",
+    "filterAll": "All",
+    "filterNew": "New",
+    "filterPreparing": "Preparing",
+    "filterReady": "Ready",
+    "allOrders": "All Orders",
+    "existingOrders": "Existing Orders",
+    "emptyAllOrders": "No orders in the last 24 hours.",
+    "emptyExisting": "No accepted or preparing orders in the last 24 hours.",
+    "activeOrders": "Active orders",
+    "activeCount": "All active",
     "todayOrders": "Today's orders",
+    "activeQueueHeading": "Pickup queue",
+    "activeQueue": "All active orders",
+    "recentHistory": "Recent order history · {{count}}",
+    "otherHistory": "Cancelled and refund orders",
     "todayTotal": "Active today",
-    "emptyToday": "No active orders today",
+    "emptyToday": "No active orders",
     "emptyTodayDescription": "New paid orders for your assigned canteen will appear here.",
     "olderOrders": "Older uncollected orders · {{count}}",
     "prepSummary": "Food to prepare",
@@ -84,8 +121,9 @@
     "historyPrompt": "Need to review earlier orders or daily totals?",
     "scanForOrder": "Scan QR for order #{{order}}",
     "orderMatchRequired": "Scan the pickup QR for this order to view its details.",
-    "connectionLive": "Connected",
-    "connectionOffline": "Offline — Check Internet",
+    "connectionLive": "Online",
+    "connectionOffline": "Offline",
+    "connectionConnecting": "Connecting",
     "assignedCounter": "Assigned Counter",
     "quickShortcuts": "Quick Actions",
     "emptyNew": "No new orders right now.",
@@ -149,8 +187,8 @@
     "title": "Quick guide",
     "description": "Four steps to prepare and hand over an order.",
     "stepNew": "A new paid order appears here.",
-    "stepPrepare": "Select Start Preparing.",
-    "stepReady": "Select Mark Ready when food is done.",
+    "stepPrepare": "Preparation starts automatically when you accept an order.",
+    "stepReady": "The order becomes ready when the timer ends. If the food is ready sooner, scan the pickup QR.",
     "stepPickup": "Scan the customer's order QR at pickup.",
     "skip": "Got it",
     "reopen": "Open the quick guide"

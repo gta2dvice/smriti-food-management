@@ -144,3 +144,5 @@ deno check --node-modules-dir=auto supabase/functions/pickup-ticket-email/index.
 ```
 
 These checks validate local source and QR generation only; they do not send an email or confirm Resend delivery. Remote delivery and actual inbox rendering remain pending the approved deployment and controlled test.
+
+Migration history note (14 Dec 2026): the hosted project was previously reported to have recorded the email column grant as version `202612130001`. The current GitHub history also contains `202612130001_manual_order_readiness.sql`. To avoid duplicate source migration versions, the unchanged, idempotent grant is stored as `202612130004_pickup_email_order_items_read.sql`. This rename does not change the remote ledger. Do not run `db push` until the remote ledger and deployed definitions are reconciled.

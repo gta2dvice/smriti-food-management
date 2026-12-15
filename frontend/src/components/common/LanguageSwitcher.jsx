@@ -5,6 +5,7 @@ export default function LanguageSwitcher({ className = '', compact = false, icon
   const { i18n, t } = useTranslation('common');
   const { changeAppLanguage } = useAuth();
   const nextLang = i18n.language === 'hi' ? 'en' : 'hi';
+  const compactLabel = nextLang === 'en' ? 'हि' : 'EN';
 
   async function handleToggle() {
     await changeAppLanguage(nextLang);
@@ -22,7 +23,7 @@ export default function LanguageSwitcher({ className = '', compact = false, icon
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3.5 5.5h10M8.5 3v2.5m3.5 0c-.8 3.1-3 5.8-6.4 7.4m1.4-5.5c1 2 2.8 3.8 5.1 5.1M13 20l4.1-9 4.1 9m-6.7-3h5.2" />
         </svg>
-      ) : compact ? t('languageName') : t('switchLanguageLabel')}
+      ) : compact ? compactLabel : t('switchLanguageLabel')}
     </button>
   );
 }
